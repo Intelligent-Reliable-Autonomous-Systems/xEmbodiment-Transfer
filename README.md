@@ -52,7 +52,7 @@ pip install --no-deps -e third_party/sam3
 python -c "from huggingface_hub import hf_hub_download as d; [d('facebook/sam3', f, local_dir='kinova_lfd/.cache/models/sam3') for f in ('config.json', 'sam3.pt')]"
 ```
 
-4. FoundationPose additional installs
+4. FoundationPose additional installs. This will take a while
 ```bash
 git clone https://github.com/NVlabs/FoundationPose.git third_party/FoundationPose
 export CUDA_HOME=$CONDA_PREFIX PATH=$CONDA_PREFIX/bin:$PATH TORCH_CUDA_ARCH_LIST="12.0"
@@ -64,9 +64,16 @@ git clone https://github.com/facebookresearch/pytorch3d.git /tmp/pytorch3d
 sed -i 's/-std=c++17/-std=c++20/g' /tmp/pytorch3d/setup.py
 pip install --no-build-isolation /tmp/pytorch3d
 
-# Build mycpp against pip's pybind11 
-cd third_party/FoundationPose/mycpp && rm -rf build && mkdir build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release -Dpybind11_DIR=$(python -m pybind11 --cmakedir) && cmake --build . -j
+conda install -c conda-forge libboost-devel eigen
+cd third_party/FoundationPose/mycpp
+rm -rf build && mkdir build && cd build
+cmake .. -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" \
+  -Dpybind11_DIR="$(python -m pybind11 --cmakedir)" \
+  -DPython3_ROOT_DIR="$CONDA_PREFIX" \
+  -DPYBIND11_PYTHON_EXECUTABLE="$CONDA_PREFIX/bin/python"
+cmake --build . -j"$(nproc)"
+cd ~/Projects/xEmbodiment-Transfer
 cd ../../../..
 ```
 

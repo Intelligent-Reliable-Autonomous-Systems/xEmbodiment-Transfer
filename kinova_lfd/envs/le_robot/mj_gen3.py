@@ -1,4 +1,5 @@
 """LeRobot Robot wrapping KinovaLfD ``Mj-Gen3-v0``."""
+
 from dataclasses import dataclass
 from typing import Any
 
@@ -9,6 +10,8 @@ from kinova_lfd.envs.factory import get_env_cfg
 from .base import Gen3LfDRobot
 
 """Configuration for the MuJoCo Gen3 LeRobot wrapper."""
+
+
 @RobotConfig.register_subclass("mj_gen3")
 @dataclass(kw_only=True)
 class MjGen3RobotConfig(RobotConfig):
