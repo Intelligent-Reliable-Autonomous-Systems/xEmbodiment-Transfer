@@ -51,7 +51,7 @@ class MjViewer(NativeMujocoViewer):
         preview_fps: float = 20.0,
         preview_height: int = 360,
         record_key: str | None = "v",
-        video_dir: str | Path = "exp/ibvs_videos",
+        video_dir: str | Path = "exp/videos",
         resize_size: tuple[int, int] | None = None,
     ):
         super().__init__(env, policy, frame_rate, key_callback, plot_cfg, enable_perturbations, verbosity)

@@ -26,7 +26,7 @@ parser.add_argument("--log_dir", type=str, default="exp/tabletop_admittance/", h
 parser.add_argument(
     "--save_dir",
     type=str,
-    default="exp/ibvs_setpoints/",
+    default="exp/snapshots/",
     help="Directory for wrist RGB snapshots (press B while teleoping).",
 )
 parser.add_argument(

@@ -12,11 +12,6 @@ After installing the above project dependencies, try running
 To view the wirst and tabletop camera run which will bring up cv2 windows:
 ```python3 scripts/mj_teleop.py --wrist_camera --tabletop_camera```
 
-# Image-Based Visual Servoing
-To run image based visual servoing in Mujoco:
-```python3 scripts/mj_ibvs.py```
-This will move the robot to a default position with the cube in view, servo to the setpoint recorded,
-and then execute a pre-defined grasp. 
 
 # Imitation Learning
 Imitation learning is built upon the LeRobot package which provides nice support for dataset configs and is widely used. Right now we are assuming that LeRobot is v0.6.2. To install: 

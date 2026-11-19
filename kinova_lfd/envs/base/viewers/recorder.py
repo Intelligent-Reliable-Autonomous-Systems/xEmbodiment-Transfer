@@ -91,7 +91,7 @@ class PreviewRecorder:
     def __init__(
         self,
         record_key: str | None = "v",
-        video_dir: str | Path = "exp/ibvs_videos",
+        video_dir: str | Path = "exp/videos",
         fps: float = 20.0,
         prefix: str = "video",
         log_tag: str = "Viewer",
@@ -250,7 +250,7 @@ class Preview:
         frame_source: FrameSource | None = None,
         annotate_wrist: Callable[[np.ndarray], np.ndarray] | None = None,
         record_key: str | None = "v",
-        video_dir: str | Path = "exp/ibvs_videos",
+        video_dir: str | Path = "exp/videos",
         video_prefix: str = "video",
         log_tag: str = "Viewer",
         resize_size: tuple[int, int] | None = None,
