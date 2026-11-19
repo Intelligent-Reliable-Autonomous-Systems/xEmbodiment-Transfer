@@ -21,8 +21,8 @@ from mjlab.viewer.offscreen_renderer import OffscreenRenderer
 from mjlab.viewer.viewer_config import ViewerConfig
 from prettytable import PrettyTable
 
-from kinova_lfd.core.specs import ActionSpec
 from kinova_lfd.core.mj_tensor_math import convert_quat, quat_apply, quat_apply_inverse, quat_inv, quat_mul
+from kinova_lfd.core.specs import ActionSpec
 from kinova_lfd.envs.base.gym import GymEnv
 from kinova_lfd.envs.base.mujoco.configclass import configclass
 from kinova_lfd.envs.base.viewers.mujoco_viewer import MjViewer

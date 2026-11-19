@@ -1,64 +1,50 @@
 # Installation
-1. Clone this repo: ```https://github.com/wsolow/ROB545-Project.git```
-2. Create conda environment: ```conda create -n rob545 python=3.12``` and ````conda activate rob545``` and ```cd ROB545-Project```
-3. Install dependencies ```pip install -e .```
-4. Install Kortex dependencies ```python -m pip install kinova_lfd/envs/base/kortex/kortex_api-2.6.0.post3-py3-none-any.whl```
-5. Install mujoco and kortex project specific dependencies ```pip install -e ."[mujoco,kortex]"```
+1. Clone this repo: 
+```bash
+git@github.com:Intelligent-Reliable-Autonomous-Systems/xEmbodiment-Transfer.git
+```
+2. Create conda environment: 
+```bash 
+conda create -n xembody python=3.12
+conda activate xembody
+cd xEmbodiment-Transfer
+```
+3. Install dependencies 
+```bash 
+pip install -e .
+python -m pip install kinova_lfd/envs/base/kortex/kortex_api-2.6.0.post3-py3-none-any.whl
+pip install -e ."[mujoco,kortex]"
+pip install -e ."[imitation]"
+pip install -e ".[perception]"
+```
 
-# Testing
+### Testing
 After installing the above project dependencies, try running 
-```python3 scripts/mj_teleop.py```
+```bash
+python3 scripts/mj_teleop.py --wrist_camera --tabletop_camera
+```
 
-To view the wirst and tabletop camera run which will bring up cv2 windows:
-```python3 scripts/mj_teleop.py --wrist_camera --tabletop_camera```
-
-
-# Imitation Learning
-Imitation learning is built upon the LeRobot package which provides nice support for dataset configs and is widely used. Right now we are assuming that LeRobot is v0.6.2. To install: 
-```git clone https://github.com/huggingface/lerobot.git```
-and then install with pip
-```pip install -e 'lerobot[training,dataset,diffusion]'```
-
+### Imitation Learning
 To test the recording script in Mujoco, run:
-```python3 scripts/record_gen3.py``` 
-which will print all the keyboard commands for recording using the SE3 keyboard. 
-
-
-
-On the first run, this should take a few minutes to configure the CUDA kernel with Mujoco Warp. After that a window should pop up (see window.png for example) with the kinova arm. If you press "k" you should see the gripper open and close.
+```bash 
+python3 scripts/record_gen3.py
+``` 
 
 # Human Demonstrations: Object Tracking
 
 Human demos are recorded with the RealSense into a LeRobot dataset plus a raw RGB-D folder:
 ```bash
-PYTHONPATH=lerobot/src:$PYTHONPATH python scripts/record/record_human_demo.py \
-    --dataset-name human_pick_pink_block --task "Pick the pink block" --num-episodes 5
-```
-Each episode is saved to `_data/<name>/` (LeRobot: RGB video + intrinsics, no actions) and
-`_data/<name>/raw/episode_XXXXXX/{rgb/*.png, depth/*.png (uint16 mm), cam_K.txt}`.
-
-The object tracking pipeline (`kinova_lfd/data_collection/human_demo/perception/`) segments objects
-with **SAM3** (text prompts) and estimates their 6D pose with **FoundationPose**. Both models run as
-local servers that keep their weights on the GPU.
-
-## Installation
-All steps run inside the `rob545` env. Model source goes in `third_party/` and weights in
-`kinova_lfd/.cache/models/` (both git-ignored).
-
-1. Python dependencies:
-```bash
-pip install -e ".[perception]"
+python scripts/record/record_human_demo.py --dataset-name human_pick_pink_block --task "Pick the pink block" --num-episodes 5
 ```
 
-2. CUDA toolkit matching PyTorch (torch is built for CUDA 13.0; only the driver is installed system-wide).
-   This is needed to build nvdiffrast:
+## Installation for Perception Tools
+1. Need these libraries installed for human demos
 ```bash
 conda install -c nvidia cuda-nvcc=13.0 cuda-cudart-dev=13.0 cuda-cccl=13.0 libcublas-dev \
     libcusparse-dev libcusolver-dev libcurand-dev cuda-nvrtc-dev=13.0 cuda-profiler-api=13.0
 ```
 
-3. SAM3 (installed with `--no-deps`: it pins `numpy<2`, which would break the env). Request access
-   to the [checkpoints](https://huggingface.co/facebook/sam3) and log in with `hf auth login` first:
+2. SAM3 additional installs. Request access to the [checkpoints](https://huggingface.co/facebook/sam3) and log in with `hf auth login` first:
 ```bash
 mkdir -p third_party
 git clone https://github.com/facebookresearch/sam3.git third_party/sam3
@@ -66,26 +52,25 @@ pip install --no-deps -e third_party/sam3
 python -c "from huggingface_hub import hf_hub_download as d; [d('facebook/sam3', f, local_dir='kinova_lfd/.cache/models/sam3') for f in ('config.json', 'sam3.pt')]"
 ```
 
-4. FoundationPose, nvdiffrast, pytorch3d, and FoundationPose's `mycpp` extension. Do not install
-   FoundationPose's `requirements.txt` directly: its `pyrender` pin downgrades PyOpenGL. The
-   `perception` extra already covers what the pose pipeline needs.
+4. FoundationPose additional installs
 ```bash
 git clone https://github.com/NVlabs/FoundationPose.git third_party/FoundationPose
 export CUDA_HOME=$CONDA_PREFIX PATH=$CONDA_PREFIX/bin:$PATH TORCH_CUDA_ARCH_LIST="12.0"
 export CPATH=$CONDA_PREFIX/targets/x86_64-linux/include:$CPATH
 pip install --no-build-isolation "git+https://github.com/NVlabs/nvdiffrast.git"
 pip install --no-build-isolation "git+https://github.com/facebookresearch/pytorch3d.git"
-# Build mycpp against pip's pybind11 (the system pybind11 2.11 does not support numpy 2 and segfaults)
+
+git clone https://github.com/facebookresearch/pytorch3d.git /tmp/pytorch3d
+sed -i 's/-std=c++17/-std=c++20/g' /tmp/pytorch3d/setup.py
+pip install --no-build-isolation /tmp/pytorch3d
+
+# Build mycpp against pip's pybind11 
 cd third_party/FoundationPose/mycpp && rm -rf build && mkdir build && cd build
 cmake .. -DCMAKE_BUILD_TYPE=Release -Dpybind11_DIR=$(python -m pybind11 --cmakedir) && cmake --build . -j
 cd ../../../..
 ```
-   `TORCH_CUDA_ARCH_LIST="12.0"` targets the RTX 5070; change it for other GPUs. mycpp needs
-   `libboost-dev` and `libeigen3-dev` (already listed under the Kortex C++ requirements below).
 
-6. HaMeR (hand pose). Installed with `--no-deps`, like pyrender: their pins (`mmcv==1.3.9`,
-   detectron2, chumpy, `PyOpenGL==3.1.0`) do not build or break the env. The `perception` extra covers
-   the runtime. Weights go in `kinova_lfd/.cache/models/hamer` (the contents of HaMeR's `_DATA`):
+5. HaMeR (hand pose). Additonal installs
 ```bash
 git clone --recursive https://github.com/geopavlakos/hamer third_party/hamer
 pip install --no-deps -e third_party/hamer && pip install --no-deps pyrender
@@ -96,13 +81,7 @@ rm hamer_demo_data.tar.gz
 wget https://huggingface.co/spaces/rolpotamias/WiLoR/resolve/main/pretrained_models/detector.pt -O yolov8_hand_detector.pt
 cd -
 ```
-   Download `MANO_RIGHT.pkl` from [mano.is.tue.mpg.de](https://mano.is.tue.mpg.de) (registration
-   required) into `kinova_lfd/.cache/models/hamer/data/mano/`. The server rewrites it without
-   chumpy on first start (the original is kept as `MANO_RIGHT_chumpy.pkl`). HaMeR's original hand
-   detector (`hamer_server --detector vitpose`, ViTDet + ViTPose) needs extra packages; the default
-   `--detector yolov8` needs none of them. ViTPose's mmpose needs `mmcv>=1.3.8,<=1.5.0` but not its
-   CUDA ops, so mmcv is built without them. detectron2 downgrades `iopath`, which sam3 needs back at
-   0.1.10. The ViTDet-H weights (2.6 GB) download on the first start:
+   Download `MANO_RIGHT.pkl` and `MANO_LEFT.pkl` from [mano.is.tue.mpg.de](https://mano.is.tue.mpg.de) into `kinova_lfd/.cache/models/hamer/data/mano/`. 
 ```bash
 pip install cython json_tricks munkres
 pip install --no-build-isolation xtcocotools
