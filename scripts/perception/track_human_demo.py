@@ -11,7 +11,7 @@ MANO). Pick any subset with ``--stages`` (default: all three). Outputs go next t
     <dataset>/hand_pose/episode_XXXXXX.npz           MANO params, keypoints (camera frame), boxes per hand
     <dataset>/hand_pose/meta.json                    hand config
     <dataset>/overlay/episode_XXXXXX_objects.mp4     object check video   (object stages)
-    <dataset>/overlay/episode_XXXXXX_hands.mp4       hand check video     (hand stage)
+    <dataset>/overlay/episode_XXXXXX_hands.mp4       hand check video     (hand stage: MANO mesh, skeleton, palm axes)
     <dataset>/overlay/episode_XXXXXX_combined.mp4    both overlays        (object + hand stages)
 
 Start the model servers for the stages you run first (each keeps its weights on the GPU)::
@@ -61,6 +61,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="Write check videos to <dataset>/overlay/ per episode.",
     )
+    hand_overlay = parser.add_argument_group("hand overlay")
+    for name, what in (
+        ("mesh", "the shaded MANO mesh"),
+        ("skeleton", "the 21-joint skeleton"),
+        ("palm-axes", "the palm 6D pose axes"),
+    ):
+        hand_overlay.add_argument(
+            f"--hand-{name}", action=argparse.BooleanOptionalAction, default=True, help=f"Draw {what} of each hand."
+        )
+    hand_overlay.add_argument("--hand-palm-axis-len", type=float, default=0.05, help="Palm axis length (m).")
     return parser
 
 
@@ -74,6 +84,10 @@ def main(argv: list[str] | None = None) -> int:
         pose=FoundationPoseCfg(),
         hand=HamerCfg(),
         save_overlay=args.overlay,
+        hand_draw_mesh=args.hand_mesh,
+        hand_draw_skeleton=args.hand_skeleton,
+        hand_draw_palm_axes=args.hand_palm_axes,
+        hand_palm_axis_len=args.hand_palm_axis_len,
     )
     PerceptionPipeline(cfg).run(args.dataset, args.episodes)
     return 0

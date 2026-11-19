@@ -14,7 +14,8 @@ each dataset root (a LeRobot dataset recorded by ``record_human_demo.py``):
 the hand config. With ``save_overlay``, check videos go to ``<root>/overlay/``:
 
 - ``episode_XXXXXX_objects.mp4``: SAM masks, boxes, and pose axes (object stages);
-- ``episode_XXXXXX_hands.mp4``: MANO hand masks and detection boxes (hand stage);
+- ``episode_XXXXXX_hands.mp4``: shaded MANO hand meshes, joint skeletons, palm pose axes, and
+  side labels (hand stage);
 - ``episode_XXXXXX_combined.mp4``: both, when object and hand stages ran.
 
 Every model runs on a local server (see ``segmentation/sam3.py``, ``pose/foundationpose.py``,
@@ -67,6 +68,13 @@ _COLORS = [(255, 64, 160), (64, 200, 255), (255, 200, 0), (120, 255, 80), (200, 
 """RGB overlay color per object."""
 _HAND_COLORS = {"left": (255, 140, 0), "right": (0, 200, 255)}
 """RGB overlay color per hand."""
+_WRIST, _INDEX_MCP, _MIDDLE_MCP, _PINKY_MCP = 0, 5, 9, 17
+_PALM_JOINTS = (0, 5, 9, 13, 17)
+"""Wrist + finger knuckles (OpenPose hand order); their mean is the palm center."""
+_FINGERS = ((1, 2, 3, 4), (5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (17, 18, 19, 20))
+"""Joint chain of each finger (thumb, index, middle, ring, pinky), each starting at the wrist (0)."""
+_FINGER_COLORS = [(255, 80, 80), (255, 200, 0), (80, 220, 80), (60, 160, 255), (200, 100, 255)]
+"""RGB skeleton bone color per finger."""
 
 
 class OverlayLayer(Protocol):
@@ -103,34 +111,52 @@ class ObjectOverlay:
                 p = poses.object_names.index(name)
                 T = poses.T_C_O[p, i]
                 if np.all(np.isfinite(T)):
-                    self._draw_axes(img, T, self.axis_len.get(name, 0.05), thick=2 if poses.valid[p, i] else 1)
+                    draw_axes(img, self.K, T, self.axis_len.get(name, 0.05), thick=2 if poses.valid[p, i] else 1)
 
-    def _draw_axes(self, img: np.ndarray, T: np.ndarray, length: float, thick: int) -> None:
-        pts = np.array([[0, 0, 0], [length, 0, 0], [0, length, 0], [0, 0, length]], dtype=float)
-        cam = (T[:3, :3] @ pts.T).T + T[:3, 3]
-        if np.any(cam[:, 2] <= 1e-3):
-            return
-        uv = (self.K @ cam.T).T
-        uv = (uv[:, :2] / uv[:, 2:3]).round().astype(int)
-        for j, color in ((1, (0, 0, 255)), (2, (0, 255, 0)), (3, (255, 0, 0))):  # x red, y green, z blue (BGR)
-            cv2.line(img, tuple(uv[0]), tuple(uv[j]), color, thick, cv2.LINE_AA)
+
+def draw_axes(img: np.ndarray, K: np.ndarray, T: np.ndarray, length: float, thick: int) -> None:
+    """Draw the x / y / z axes (red / green / blue) of the camera-frame pose ``T`` onto the BGR ``img``."""
+    pts = np.array([[0, 0, 0], [length, 0, 0], [0, length, 0], [0, 0, length]], dtype=float)
+    cam = (T[:3, :3] @ pts.T).T + T[:3, 3]
+    if np.any(cam[:, 2] <= 1e-3):
+        return
+    uv = (K @ cam.T).T
+    uv = (uv[:, :2] / uv[:, 2:3]).round().astype(int)
+    for j, color in ((1, (0, 0, 255)), (2, (0, 255, 0)), (3, (255, 0, 0))):  # x red, y green, z blue (BGR)
+        cv2.line(img, tuple(uv[0]), tuple(uv[j]), color, thick, cv2.LINE_AA)
 
 
 class HandOverlay:
-    """MANO hand mask tint + detection box and label per hand.
+    """Shaded MANO mesh, 21-joint skeleton, palm 6D pose axes, and side + score label per hand.
 
-    The MANO meshes are posed for every detected frame up front; masks are rasterized per frame.
+    The MANO meshes are posed for every detected frame up front; they are rasterized per frame.
+    Each part can be switched off (``draw_mesh`` / ``draw_skeleton`` / ``draw_palm_axes``).
     """
 
     _mano_cache: dict[str, Any] = {}
 
-    def __init__(self, hand_file: Path, mano_dir: Path = DEFAULT_MANO_DIR, alpha: float = 0.5) -> None:
+    def __init__(
+        self,
+        hand_file: Path,
+        mano_dir: Path = DEFAULT_MANO_DIR,
+        alpha: float = 0.5,
+        draw_mesh: bool = True,
+        draw_skeleton: bool = True,
+        draw_palm_axes: bool = True,
+        palm_axis_len: float = 0.05,
+    ) -> None:
         self.hands = HandResult.load(hand_file)
         self.alpha = alpha
-        mano = self.mano_layer(mano_dir)
-        self.faces = np.asarray(mano.faces, dtype=np.int64)
+        self.draw_mesh = draw_mesh
+        self.draw_skeleton = draw_skeleton
+        self.draw_palm_axes = draw_palm_axes
+        self.palm_axis_len = palm_axis_len
         # (side, frame) -> (778, 3) camera-frame vertices
         self.vertices: dict[tuple[int, int], np.ndarray] = {}
+        if not draw_mesh:
+            return
+        mano = self.mano_layer(mano_dir)
+        self.faces = np.asarray(mano.faces, dtype=np.int64)
         for k in range(len(self.hands.hand_sides)):
             frames = np.flatnonzero(self.hands.detected[k] & np.isfinite(self.hands.cam_t[k]).all(axis=1))
             if frames.size:
@@ -166,20 +192,84 @@ class HandOverlay:
             verts[..., 0] *= -1.0
         return verts + hands.cam_t[side, frames][:, None]
 
-    def mask(self, side: int, i: int, image_hw: tuple[int, int]) -> np.ndarray | None:
-        """``(H, W)`` bool mask of the projected MANO mesh, or ``None`` if the hand is not on frame ``i``."""
+    @staticmethod
+    def palm_pose(hands: HandResult, side: int, i: int) -> np.ndarray | None:
+        """``(4, 4)`` camera-frame palm pose ``T_C_P`` of one hand on frame ``i``, or ``None`` if undetected.
+
+        Built from ``keypoints_3d`` (OpenPose order, already mirror-corrected):
+
+        - origin: mean of the wrist and the four finger knuckles (MCPs);
+        - x: wrist -> middle-finger knuckle (along the fingers);
+        - z: palm normal, pointing out of the palm on both hands;
+        - y: ``z x x``, so the frame is right-handed. By mirror symmetry it points toward the pinky on the
+          right hand and toward the thumb on the left.
+        """
+        kp = hands.keypoints_3d[side, i]
+        if not hands.detected[side, i] or not np.all(np.isfinite(kp)):
+            return None
+        x = kp[_MIDDLE_MCP] - kp[_WRIST]
+        across = kp[_INDEX_MCP] - kp[_PINKY_MCP]
+        z = np.cross(across, x)
+        if hands.hand_sides[side] == "left":
+            z = -z
+        nx, nz = np.linalg.norm(x), np.linalg.norm(z)
+        if nx < 1e-9 or nz < 1e-9:
+            return None
+        x, z = x / nx, z / nz
+        y = np.cross(z, x)
+        z = np.cross(x, y)  # re-orthonormalize (x and the raw normal need not be exactly perpendicular)
+        T = np.eye(4)
+        T[:3, :3] = np.stack([x, y, z / np.linalg.norm(z)], axis=1)
+        T[:3, 3] = kp[list(_PALM_JOINTS)].mean(axis=0)
+        return T
+
+    def render_mesh(self, img: np.ndarray, side: int, i: int, color: tuple[int, int, int]) -> None:
+        """Blend the shaded MANO mesh of one hand on frame ``i`` onto ``img`` (no-op if not on the frame)."""
         verts = self.vertices.get((side, i))
         if verts is None or np.any(verts[:, 2] <= 1e-3):
-            return None
+            return
+        tri3 = verts[self.faces]  # (F, 3, 3) camera frame
+        normals = np.cross(tri3[:, 1] - tri3[:, 0], tri3[:, 2] - tri3[:, 0])
+        centers = tri3.mean(axis=1)
+        to_cam = -centers / np.linalg.norm(centers, axis=1, keepdims=True)
+        # abs(): the mirrored left mesh has flipped winding, and back faces are hidden by the depth order anyway.
+        cos = np.abs(np.sum(normals * to_cam, axis=1)) / (np.linalg.norm(normals, axis=1) + 1e-12)
+        shade = 0.25 + 0.75 * cos  # ambient + Lambertian, light at the camera
         uv = verts @ self.hands.intrinsic_k.T
-        uv = uv[:, :2] / uv[:, 2:3]
-        tris = np.round(uv[self.faces]).astype(np.int32)  # (F, 3, 2)
-        mask = np.zeros(image_hw, dtype=np.uint8)
-        # One fill per triangle: a single fillPoly over all triangles cancels out where the front and
-        # back surfaces of the mesh overlap.
-        for tri in tris:
+        tris = np.round(uv[:, :2] / uv[:, 2:3])[self.faces].astype(np.int32)  # (F, 3, 2)
+
+        x0, y0 = np.maximum(tris.reshape(-1, 2).min(axis=0), 0)
+        x1, y1 = np.minimum(tris.reshape(-1, 2).max(axis=0) + 1, (img.shape[1], img.shape[0]))
+        if x1 <= x0 or y1 <= y0:
+            return
+        canvas = np.zeros((y1 - y0, x1 - x0, 3), dtype=np.uint8)
+        mask = np.zeros(canvas.shape[:2], dtype=np.uint8)
+        base = np.array(color, dtype=np.float64)
+        offset = np.array([x0, y0], dtype=np.int32)
+        # Painter's algorithm: far triangles first so the nearer ones cover them. One fill per triangle
+        # (a single fillPoly over all triangles would cancel out where front and back surfaces overlap).
+        for f in np.argsort(-centers[:, 2]):
+            tri = tris[f] - offset
+            cv2.fillConvexPoly(canvas, tri, tuple(int(c) for c in base * shade[f]), cv2.LINE_AA)
             cv2.fillConvexPoly(mask, tri, 1)
-        return mask.astype(bool)
+        roi = img[y0:y1, x0:x1]
+        m = mask.astype(bool)
+        roi[m] = ((1 - self.alpha) * roi[m] + self.alpha * canvas[m]).astype(np.uint8)
+
+    def render_skeleton(self, img: np.ndarray, side: int, i: int, color: tuple[int, int, int]) -> None:
+        """Draw the 21-joint skeleton of one hand on frame ``i`` from ``keypoints_2d`` (bones colored per finger)."""
+        kp = self.hands.keypoints_2d[side, i]
+        if not np.all(np.isfinite(kp)):
+            return
+        pts = np.round(kp).astype(int)
+        for finger, joints in enumerate(_FINGERS):
+            bone_color = _FINGER_COLORS[finger][::-1]
+            chain = (_WRIST, *joints)
+            for a, b in zip(chain[:-1], chain[1:]):
+                cv2.line(img, tuple(pts[a]), tuple(pts[b]), bone_color, 2, cv2.LINE_AA)
+        for p in pts:
+            cv2.circle(img, tuple(p), 3, color, -1, cv2.LINE_AA)
+            cv2.circle(img, tuple(p), 3, (0, 0, 0), 1, cv2.LINE_AA)
 
     def draw(self, img: np.ndarray, i: int) -> None:
         hands = self.hands
@@ -187,13 +277,19 @@ class HandOverlay:
             if not hands.detected[k, i]:
                 continue
             color = _HAND_COLORS.get(side, (255, 255, 255))[::-1]
-            mask = self.mask(k, i, img.shape[:2])
-            if mask is not None and mask.any():
-                img[mask] = ((1 - self.alpha) * img[mask] + self.alpha * np.array(color)).astype(np.uint8)
-            x1, y1, x2, y2 = hands.boxes[k, i].astype(int)
-            cv2.rectangle(img, (x1, y1), (x2, y2), color, 1)
+            if self.draw_mesh:
+                self.render_mesh(img, k, i, color)
+            if self.draw_skeleton:
+                self.render_skeleton(img, k, i, color)
+            if self.draw_palm_axes:
+                T = self.palm_pose(hands, k, i)
+                if T is not None:
+                    draw_axes(img, hands.intrinsic_k, T, self.palm_axis_len, thick=2)
+            # Label above the hand's topmost joint (the detection box corner if the keypoints are missing).
+            kp = hands.keypoints_2d[k, i]
+            x1, y1 = (kp[:, 0].min(), kp[:, 1].min() - 8) if np.all(np.isfinite(kp)) else hands.boxes[k, i, :2]
             label = f"{side} {hands.det_scores[k, i]:.2f}"
-            cv2.putText(img, label, (x1, max(y1 - 4, 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
+            cv2.putText(img, label, (int(x1), max(int(y1) - 4, 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
 
 
 def write_overlay_videos(episode: RawEpisode, videos: dict[Path, list[OverlayLayer]], fps: float) -> None:
@@ -238,7 +334,15 @@ class PerceptionCfg:
     mano_dir: Path = DEFAULT_MANO_DIR
     """Folder with ``MANO_RIGHT.pkl`` for the hand overlay (the HaMeR server makes it chumpy-free)."""
     hand_mask_alpha: float = 0.5
-    """Opacity of the hand mask tint in the overlay."""
+    """Opacity of the shaded MANO hand mesh in the overlay."""
+    hand_draw_mesh: bool = True
+    """Draw the shaded MANO mesh of each hand in the overlay."""
+    hand_draw_skeleton: bool = True
+    """Draw the 21-joint hand skeleton (``keypoints_2d``) in the overlay."""
+    hand_draw_palm_axes: bool = True
+    """Draw the palm 6D pose (see ``HandOverlay.palm_pose``) as x / y / z axes in the overlay."""
+    hand_palm_axis_len: float = 0.05
+    """Length (m) of the palm pose axes."""
 
     @property
     def object_stages(self) -> bool:
@@ -323,7 +427,15 @@ class PerceptionPipeline:
                 seg_file, pose_file if pose_file.exists() else None, self.cfg.objects, episode.intrinsic_k
             )
         if "hand" in self.cfg.stages and hand_file.exists():
-            hand_layer = HandOverlay(hand_file, self.cfg.mano_dir, self.cfg.hand_mask_alpha)
+            hand_layer = HandOverlay(
+                hand_file,
+                self.cfg.mano_dir,
+                self.cfg.hand_mask_alpha,
+                draw_mesh=self.cfg.hand_draw_mesh,
+                draw_skeleton=self.cfg.hand_draw_skeleton,
+                draw_palm_axes=self.cfg.hand_draw_palm_axes,
+                palm_axis_len=self.cfg.hand_palm_axis_len,
+            )
             if hand_layer.hands.num_frames != len(episode):
                 raise ValueError(f"{hand_file} has {hand_layer.hands.num_frames} frames, episode has {len(episode)}.")
 
