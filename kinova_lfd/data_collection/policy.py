@@ -4,6 +4,7 @@ The RSL-RL stack is imported lazily in :meth:`RslRlPolicySource.connect`, so the
 helpers can be imported cheaply (e.g. by diffusion playback).
 """
 
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -63,16 +64,13 @@ class RslRlPolicySource:
 
         from mjlab.rl import MjlabOnPolicyRunner
 
-        from kinova_lfd.envs.base.mujoco.configclass import class_to_dict
-        from kinova_lfd.rl.hydra import load_agent_cfg
+        from kinova_lfd.rl.config import load_agent_cfg
         from kinova_lfd.rl.vecenv import RslRlVecEnvWrapper
 
         self.policy_env = RslRlVecEnvWrapper(self.robot.env, clip_actions=self.config.clip_actions)
-        agent_cfg = load_agent_cfg(self.config.agent)
-        agent_cfg_dict = agent_cfg if isinstance(agent_cfg, dict) else class_to_dict(agent_cfg)
         self.runner = MjlabOnPolicyRunner(
             self.policy_env,
-            agent_cfg_dict,
+            asdict(load_agent_cfg(self.config.agent)),
             log_dir=None,
             device=self.config.device,
         )

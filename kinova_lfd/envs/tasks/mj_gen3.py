@@ -1,4 +1,5 @@
 import time
+from dataclasses import dataclass, field
 
 import mujoco
 import numpy as np
@@ -10,10 +11,9 @@ from mjlab.sim import MujocoCfg, SimulationCfg
 from mjlab.sim.sim import Simulation
 from mjlab.terrains import TerrainEntityCfg
 
-from kinova_lfd.core.specs import ActionSpec
 from kinova_lfd.core.mj_tensor_math import convert_quat, quat_from_matrix
+from kinova_lfd.core.specs import ActionSpec
 from kinova_lfd.envs.base.mujoco.assets.kinova_gen3.gen3_constants import get_gen3_robot_cfg
-from kinova_lfd.envs.base.mujoco.configclass import configclass
 from kinova_lfd.envs.base.mujoco.controllers.differential_ik import MjDifferentialIk
 from kinova_lfd.envs.base.mujoco.controllers.waypoints import WaypointCfg
 from kinova_lfd.envs.base.mujoco.mj_env import MjDirectRlEnv, MjDirectRlEnvCfg
@@ -31,27 +31,8 @@ def validate_scene_entities(scene_cfg: SceneCfg, task_name: str) -> None:
         )
 
 
-@configclass
-class MjGen3EnvCfg(MjDirectRlEnvCfg):
-    decimation = 2
-
-    episode_length_s = 100.0
-    action_space = 8
-    observation_space = 8
-    tool_site_name = "pinch_site"
-    ee_link_name = "end_effector_link"
-    base_link_name = "base_link"
-    gripper_joint_names = ["right_driver_joint"]
-    joint_ids = [0, 1, 2, 3, 4, 5, 6, 0]
-    tcp_offset = [0.0, 0.0, 0.120, 0.0, 0.0, 0.0, 1.0]
-    """TCP offset from ``ee_link_name``: ``[x, y, z, qx, qy, qz, qw]`` (xyzw, like ``KortexEnv``)."""
-    interpolate_joint_targets = False
-    """Linearly interpolate arm joint targets from the previous env.step's targets to the new ones
-    across the ``decimation`` physics substeps, instead of holding the new targets constant."""
-
-    sim = SimulationCfg(njmax=300, nconmax=50, mujoco=MujocoCfg(integrator="implicitfast", gravity=(0, 0, -9.81)))
-
-    scene = SceneCfg(
+def _default_gen3_scene() -> SceneCfg:
+    return SceneCfg(
         num_envs=1,
         env_spacing=2,
         terrain=TerrainEntityCfg(
@@ -65,8 +46,8 @@ class MjGen3EnvCfg(MjDirectRlEnvCfg):
                 name="tabletop_camera",
                 width=640,
                 height=480,
-                pos=[0.4, -0.5, 0.3],
-                quat=[0.8192, 0.5736, 0.0, 0.0],
+                pos=(0.4, -0.5, 0.3),
+                quat=(0.8192, 0.5736, 0.0, 0.0),
                 fovy=90,
                 data_types=("rgb", "depth"),
                 use_shadows=True,
@@ -85,6 +66,36 @@ class MjGen3EnvCfg(MjDirectRlEnvCfg):
             ),
         ),
     )
+
+
+@dataclass(kw_only=True)
+class MjGen3EnvCfg(MjDirectRlEnvCfg):
+    decimation: int = 2
+
+    episode_length_s: float = 100.0
+    is_finite_horizon: bool = True
+    """Kept ``True`` to match the previous configclass behaviour, where this field was never set and the
+    (truthy) ``MISSING`` sentinel made the RSL-RL wrapper treat episodes as finite-horizon."""
+    action_space: int = 8
+    observation_space: int = 8
+    tool_site_name: str = "pinch_site"
+    ee_link_name: str = "end_effector_link"
+    base_link_name: str = "base_link"
+    gripper_joint_names: list[str] = field(default_factory=lambda: ["right_driver_joint"])
+    joint_ids: list[int] = field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 6, 0])
+    tcp_offset: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.120, 0.0, 0.0, 0.0, 1.0])
+    """TCP offset from ``ee_link_name``: ``[x, y, z, qx, qy, qz, qw]`` (xyzw, like ``KortexEnv``)."""
+    interpolate_joint_targets: bool = False
+    """Linearly interpolate arm joint targets from the previous env.step's targets to the new ones
+    across the ``decimation`` physics substeps, instead of holding the new targets constant."""
+
+    sim: SimulationCfg = field(
+        default_factory=lambda: SimulationCfg(
+            njmax=300, nconmax=50, mujoco=MujocoCfg(integrator="implicitfast", gravity=(0, 0, -9.81))
+        )
+    )
+
+    scene: SceneCfg = field(default_factory=_default_gen3_scene)
 
 
 class MjGen3Env(MjDirectRlEnv):
@@ -163,12 +174,12 @@ class MjGen3Env(MjDirectRlEnv):
         validate_scene_entities(self.cfg.scene, type(self).__name__)
 
         # Initialize scene and simulation.
-        self.scene = Scene(self.cfg.scene, device=self.cfg.sim.device if hasattr(self.cfg.sim, "device") else "cuda")
+        self.scene = Scene(self.cfg.scene, device=self.cfg.device)
         self.sim = Simulation(
             num_envs=self.scene.num_envs,
             cfg=self.cfg.sim,
             model=self.scene.compile(),
-            device=self.cfg.sim.device if hasattr(self.cfg.sim, "device") else "cuda",
+            device=self.cfg.device,
         )
 
         self.scene.initialize(
