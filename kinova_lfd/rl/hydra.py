@@ -83,9 +83,6 @@ def _register_task_to_hydra(
     return env_cfg, agent_cfg
 
 
-# ==================== OmegaConf compatibility (no slice / gym.Space support) ====================
-
-
 def _replace_slices_with_strings(data: Any) -> Any:
     if isinstance(data, dict):
         return {k: _replace_slices_with_strings(v) for k, v in data.items()}
@@ -126,7 +123,7 @@ def _deserialize_env_cfg_spaces(env_cfg: object) -> object:
     return env_cfg
 
 
-def _serialize_space(space: Any) -> str:  # noqa: PLR0911
+def _serialize_space(space: Any) -> str:
     """Serialize a gymnasium space or python space specification as JSON."""
     if isinstance(space, gym.spaces.Discrete):
         return json.dumps({"type": "gymnasium", "space": "Discrete", "n": int(space.n)})
@@ -157,7 +154,7 @@ def _serialize_space(space: Any) -> str:  # noqa: PLR0911
     raise ValueError(f"Unsupported space ({space})")
 
 
-def _deserialize_space(string: str) -> Any:  # noqa: PLR0911
+def _deserialize_space(string: str) -> Any:
     """Inverse of :func:`_serialize_space`."""
     obj = json.loads(string)
     kind, space = obj["type"], obj["space"]
