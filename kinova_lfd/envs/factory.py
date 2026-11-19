@@ -45,14 +45,6 @@ def create_env(task_name: str, cfg: dict[str, Any] | object | None = None) -> Gy
 
         env_cfg = Gen3KortexTcpEnvCfg(**cfg) if isinstance(cfg, dict) else cfg
         return Gen3KortexTcpEnv(cfg=env_cfg)
-    if task_name == "Kortex-UDP-Gen3-v0":
-        import os
-
-        os.environ["PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION"] = "python"
-        from kinova_lfd.envs.tasks.kortex_udp_gen3 import Gen3KortexUdpEnv, Gen3KortexUdpEnvCfg
-
-        env_cfg = Gen3KortexUdpEnvCfg(**cfg) if isinstance(cfg, dict) else cfg
-        return Gen3KortexUdpEnv(cfg=env_cfg)
     if task_name == "Mj-Gen3-v0":
         from kinova_lfd.envs.tasks.mj_gen3 import MjGen3Env
 

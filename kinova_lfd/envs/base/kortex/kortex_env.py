@@ -13,7 +13,7 @@ from kinova_lfd.envs.base.seed import configure_seed
 
 
 class KortexEnvCfg:
-    """Configuration for the UDP Kortex environment."""
+    """Configuration for the TCP Kortex environment."""
 
     robot_ip: str = "192.168.1.10"
     """IP of the robot."""
