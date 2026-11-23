@@ -27,7 +27,7 @@ python3 scripts/mj_teleop.py --wrist_camera --tabletop_camera
 ### Imitation Learning
 To test the recording script in Mujoco, run:
 ```bash 
-python3 scripts/record_gen3.py
+python3 scripts/record/record_gen3.py
 ``` 
 
 # Human Demonstrations: Object Tracking
@@ -55,10 +55,12 @@ python -c "from huggingface_hub import hf_hub_download as d; [d('facebook/sam3',
 4. FoundationPose additional installs. This will take a while
 ```bash
 git clone https://github.com/NVlabs/FoundationPose.git third_party/FoundationPose
-export CUDA_HOME=$CONDA_PREFIX PATH=$CONDA_PREFIX/bin:$PATH TORCH_CUDA_ARCH_LIST="12.0"
+# TORCH_CUDA_ARCH_LIST must include your GPU's compute capability, or CUDA calls fail with
+# "no kernel image is available" / "Cuda error: 209". Find yours with:
+#   nvidia-smi --query-gpu=compute_cap --format=csv,noheader   (e.g. 8.6 = RTX 30xx, 12.0 = RTX 50xx)
+export CUDA_HOME=$CONDA_PREFIX PATH=$CONDA_PREFIX/bin:$PATH TORCH_CUDA_ARCH_LIST="8.6;12.0"
 export CPATH=$CONDA_PREFIX/targets/x86_64-linux/include:$CPATH
 pip install --no-build-isolation "git+https://github.com/NVlabs/nvdiffrast.git"
-pip install --no-build-isolation "git+https://github.com/facebookresearch/pytorch3d.git"
 
 git clone https://github.com/facebookresearch/pytorch3d.git /tmp/pytorch3d
 sed -i 's/-std=c++17/-std=c++20/g' /tmp/pytorch3d/setup.py
@@ -73,8 +75,7 @@ cmake .. -DCMAKE_BUILD_TYPE=Release \
   -DPython3_ROOT_DIR="$CONDA_PREFIX" \
   -DPYBIND11_PYTHON_EXECUTABLE="$CONDA_PREFIX/bin/python"
 cmake --build . -j"$(nproc)"
-cd ~/Projects/xEmbodiment-Transfer
-cd ../../../..
+cd ../../..
 ```
 
 5. HaMeR (hand pose). Additonal installs
@@ -86,7 +87,6 @@ wget https://www.cs.utexas.edu/~pavlakos/hamer/data/hamer_demo_data.tar.gz
 tar --warning=no-unknown-keyword --exclude=".*" -xf hamer_demo_data.tar.gz && mv _DATA/* . && rmdir _DATA
 rm hamer_demo_data.tar.gz
 wget https://huggingface.co/spaces/rolpotamias/WiLoR/resolve/main/pretrained_models/detector.pt -O yolov8_hand_detector.pt
-cd -
 ```
    Download `MANO_RIGHT.pkl` and `MANO_LEFT.pkl` from [mano.is.tue.mpg.de](https://mano.is.tue.mpg.de) into `kinova_lfd/.cache/models/hamer/data/mano/`. 
 ```bash

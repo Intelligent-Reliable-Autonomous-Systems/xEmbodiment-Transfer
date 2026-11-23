@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quest Pose Streamer</title>
+<style>
+  body { font-family: system-ui, sans-serif; background:#111; color:#eee;
+         display:flex; flex-direction:column; align-items:center; gap:16px; padding:40px; }
+  button { font-size:24px; padding:16px 32px; border-radius:12px; border:0; cursor:pointer; }
+  button:disabled { opacity:.4; }
+  #status { font-size:18px; opacity:.8; }
+</style>
+</head>
+<body>
+<h1>Quest Pose Streamer</h1>
+<div id="status">Connecting to server…</div>
+<button id="ar" disabled>Start (passthrough)</button>
+<button id="vr" disabled>Start (VR)</button>
+<p>Press the Meta / Oculus button to exit the session.</p>
+
+<script>
+const statusEl = document.getElementById('status');
+const setStatus = s => statusEl.textContent = s;
+
+// ---- WebSocket back to the Python server (same host/port) ----
+let ws;
+function connect() {
+  ws = new WebSocket(`wss://${location.host}/ws`);
+  ws.onopen  = () => setStatus('Connected to server ✔');
+  ws.onclose = () => { setStatus('Server disconnected, retrying…'); setTimeout(connect, 1000); };
+}
+connect();
+
+const round = (v, n = 4) => +v.toFixed(n);
+const pose = t => ({
+  pos: [round(t.position.x), round(t.position.y), round(t.position.z)],
+  rot: [round(t.orientation.x), round(t.orientation.y), round(t.orientation.z), round(t.orientation.w)],
+});
+
+async function start(mode) {
+  const session = await navigator.xr.requestSession(mode, { requiredFeatures: ['local-floor'] });
+  const gl = document.createElement('canvas').getContext('webgl', { xrCompatible: true });
+  session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+  const ref = await session.requestReferenceSpace('local-floor');
+  const alpha = mode === 'immersive-ar' ? 0 : 1;
+
+  session.addEventListener('end', () => setStatus('Session ended'));
+  setStatus('Streaming…');
+
+  session.requestAnimationFrame(function onFrame(time, frame) {
+    session.requestAnimationFrame(onFrame);
+
+    // Minimal rendering (required so the browser keeps delivering frames)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, session.renderState.baseLayer.framebuffer);
+    gl.clearColor(0.05, 0.05, 0.1, alpha);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    const out = { t: Date.now(), head: null, controllers: [] };
+    const viewer = frame.getViewerPose(ref);
+    if (viewer) out.head = pose(viewer.transform);
+
+    for (const src of session.inputSources) {
+      const space = src.gripSpace || src.targetRaySpace;
+      const p = space && frame.getPose(space, ref);
+      const gp = src.gamepad;
+      out.controllers.push({
+        hand: src.handedness,
+        ...(p ? pose(p.transform) : { pos: null, rot: null }),
+        buttons: gp ? gp.buttons.map(b => ({ pressed: b.pressed, touched: b.touched, value: round(b.value, 3) })) : [],
+        axes: gp ? Array.from(gp.axes, a => round(a, 3)) : [],
+      });
+    }
+
+    // Skip frames if Wi-Fi backs up instead of building latency
+    if (ws.readyState === 1 && ws.bufferedAmount < 64 * 1024) ws.send(JSON.stringify(out));
+  });
+}
+
+(async () => {
+  if (!navigator.xr) { setStatus('WebXR not available. Open this page in the Quest browser.'); return; }
+  for (const [id, mode] of [['ar', 'immersive-ar'], ['vr', 'immersive-vr']]) {
+    const btn = document.getElementById(id);
+    if (await navigator.xr.isSessionSupported(mode)) {
+      btn.disabled = false;
+      btn.onclick = () => start(mode).catch(e => setStatus('Error: ' + e.message));
+    }
+  }
+})();
+</script>
+</body>
+</html>
