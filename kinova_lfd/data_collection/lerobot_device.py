@@ -24,7 +24,23 @@ from dataclasses import dataclass
 
 from lerobot.teleoperators.config import TeleoperatorConfig
 
-TELEOP_DEVICES = ("keyboard", "xbox")
+TELEOP_DEVICES = ("keyboard", "xbox", "vr_headset", "vr_joystick")
+QUEST_DEVICES = ("vr_headset", "vr_joystick")
+
+# Device -> button event -> recording control (see ``controls.apply_recording_control``).
+# Devices without ``press_count`` (the keyboard) use the PC keyboard listener only.
+_QUEST_RECORDING_BUTTONS = {
+    "x": "end",
+    "y": "rerecord",
+    "x_hold": "reset",
+    "y_hold": "stop",
+    "left_stick_hold": "home",
+}
+RECORDING_BUTTONS: dict[str, dict[str, str]] = {
+    "xbox": {"x": "end", "b": "rerecord", "a": "reset", "y": "home", "start": "admittance", "back": "stop"},
+    "vr_headset": _QUEST_RECORDING_BUTTONS,
+    "vr_joystick": _QUEST_RECORDING_BUTTONS,
+}
 
 
 @TeleoperatorConfig.register_subclass("lerobot_device")
@@ -33,15 +49,20 @@ class LeRobotDeviceTeleopConfig(TeleoperatorConfig):
     """Wrap a KinovaLfD ``DeviceBase`` as a LeRobot teleop emitting Gen3 ``TWIST_TCP`` actions.
 
     ``device`` selects the repo device: ``"keyboard"`` -> ``Se3Keyboard``, ``"xbox"`` ->
-    ``XboxController``. Sensitivities are the linear (m/s) / angular (rad/s) rates at
-    full key press or stick deflection. ``reference_frame`` is the frame the operator
-    commands in (``"base"`` or ``"tcp"``); the emitted action is always a TCP twist.
+    ``XboxController``, ``"vr_headset"`` -> ``VRHeadset``, ``"vr_joystick"`` -> ``VRJoystick``.
+    Sensitivities are the linear (m/s) / angular (rad/s) rates at full key press or stick
+    deflection (for ``vr_headset``, ``pos_sensitivity`` is its speed cap). ``reference_frame``
+    is the frame the operator commands in (``"base"`` or ``"tcp"``); the emitted action is
+    always a TCP twist. The ``quest_*`` fields only apply to the VR devices.
     """
 
     device: str = "keyboard"
     pos_sensitivity: float = 0.15
     rot_sensitivity: float = 0.15
     reference_frame: str = "base"
+    quest_source: str = "html"  # "html": quest_server.py + Quest browser, "unity": Meta_for_teleoperation APK
+    headset_ip: str = ""  # Quest IP for quest_source="unity" (127.0.0.1 with `adb forward tcp:5555 tcp:5555`)
+    quest_port: int = 5555
 
 
 def build_device(config: LeRobotDeviceTeleopConfig) -> "DeviceBase":
@@ -50,12 +71,16 @@ def build_device(config: LeRobotDeviceTeleopConfig) -> "DeviceBase":
         raise ValueError(f"Unknown teleop device {config.device!r}. Use one of {TELEOP_DEVICES}.")
     from kinova_lfd.teleop.factory import make_teleop_device
 
+    extra = {}
+    if config.device in QUEST_DEVICES:
+        extra = {"source": config.quest_source, "headset_ip": config.headset_ip, "port": config.quest_port}
     return make_teleop_device(
         config.device,
         pos_sensitivity=config.pos_sensitivity,
         rot_sensitivity=config.rot_sensitivity,
         reference_frame=config.reference_frame,
         gripper_term=True,
+        **extra,
     )
 
 
@@ -63,22 +88,16 @@ class LeRobotDeviceTeleop(Teleoperator):
     """Expose a KinovaLfD ``DeviceBase`` through the LeRobot ``Teleoperator`` API.
 
     Emits ``TWIST_TCP`` keys (``tcp.vx..wz``, ``gripper.pos``). Devices that count button
-    presses (``press_count``, e.g. ``XboxController``) also drive episode control through
-    :meth:`get_recording_controls`, using :attr:`recording_buttons`.
+    presses (``press_count``: ``XboxController``, ``VRHeadset``, ``VRJoystick``) also drive
+    episode control through :meth:`get_recording_controls`, using :attr:`recording_buttons`
+    (picked per device from :data:`RECORDING_BUTTONS` on connect).
     """
 
     config_class = LeRobotDeviceTeleopConfig
     name = "lerobot_device"
 
-    # Button -> recording control (see ``controls.apply_recording_control``).
-    recording_buttons: dict[str, str] = {
-        "x": "end",
-        "b": "rerecord",
-        "a": "reset",
-        "y": "home",
-        "start": "admittance",
-        "back": "stop",
-    }
+    # Button -> recording control for the connected device (see ``RECORDING_BUTTONS``).
+    recording_buttons: dict[str, str] = RECORDING_BUTTONS["xbox"]
     # Recording control -> description shown in the device's startup banner.
     control_labels: dict[str, str] = {
         "end": "End episode & save",
@@ -133,6 +152,9 @@ class LeRobotDeviceTeleop(Teleoperator):
         del calibrate
         if self._device is None:
             self._device = build_device(self.config)
+        from kinova_lfd.teleop.factory import teleop_device_name
+
+        self.recording_buttons = RECORDING_BUTTONS.get(teleop_device_name(self._device), {})
         if hasattr(self._device, "button_bindings") and hasattr(self._device, "press_count"):
             # Buttons mean recording controls here; show those in the banner instead.
             self._device.button_bindings = {
@@ -151,7 +173,7 @@ class LeRobotDeviceTeleop(Teleoperator):
     def get_action(self) -> RobotAction:
         assert self._device is not None
         if self._tcp_pose is None:
-            if self._device.frame == "base":
+            if self._device.frame == "base" or getattr(self._device, "requires_tcp_pose", False):
                 raise RuntimeError(
                     "Base-frame teleop needs the TCP pose: call update_observation(obs) with the robot's "
                     "ee.* keys (include_ee_pose=True) before get_action()."

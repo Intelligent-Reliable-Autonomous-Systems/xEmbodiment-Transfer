@@ -108,7 +108,7 @@ def record(cfg: Gen3RecordConfig) -> LeRobotDataset:
             print("\nRecording policy episodes; only cube-goal successes will be saved. Esc stops.")
         else:
             print(
-                "\nRecording controls (keyboard, always active; Xbox buttons are in the device banner):\n"
+                "\nRecording controls (keyboard, always active; Xbox / Quest buttons are in the device banner):\n"
                 "  ] or Enter -> end episode & save\n"
                 "  [          -> discard & re-record\n"
                 "  R          -> reset environment, discard episode\n"

@@ -1,7 +1,8 @@
 """record_gen3.py.
 
-Record Gen3 demonstrations (MuJoCo or Kortex TCP) with the repo's keyboard or Xbox
-teleop devices. Episodes are saved under ``_data/<dataset_name>/``.
+Record Gen3 demonstrations (MuJoCo or Kortex TCP) with the repo's keyboard, Xbox or
+Meta Quest (VR headset / VR joystick) teleop devices. Episodes are saved under
+``_data/<dataset_name>/``.
 
 Example::
 
@@ -9,6 +10,14 @@ Example::
       --robot mj_gen3 --teleop xbox
       --dataset-name pick_pink_block --task "Pick the pink block"
       --fps 20 --num-episodes 5
+
+Quest with the Meta_for_teleoperation app over USB (``adb forward tcp:5555 tcp:5555``)::
+
+    ... --teleop vr_headset --quest-source unity --headset-ip 127.0.0.1
+
+Quest browser via ``python -m kinova_lfd.teleop.devices.vr.quest_server``::
+
+    ... --teleop vr_headset --quest-source html
 
 Written by Will Solow, 2026.
 """
@@ -50,8 +59,25 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default="xbox",
         choices=TELEOP_DEVICES,
-        help="Teleop device (keyboard = Se3Keyboard, xbox = XboxController); both 6-DoF + gripper.",
+        help=(
+            "Teleop device: keyboard = Se3Keyboard, xbox = XboxController, vr_joystick = VRJoystick "
+            "(6-DoF twist + gripper), vr_headset = VRHeadset (follows the right controller, position only)."
+        ),
     )
+    parser.add_argument(
+        "--quest-source",
+        type=str,
+        default="html",
+        choices=("html", "unity"),
+        help="VR only: 'html' = quest_server.py + Quest browser, 'unity' = Meta_for_teleoperation APK.",
+    )
+    parser.add_argument(
+        "--headset-ip",
+        type=str,
+        default="",
+        help="VR only, --quest-source unity: Quest IP (127.0.0.1 with `adb forward tcp:5555 tcp:5555`).",
+    )
+    parser.add_argument("--quest-port", type=int, default=5555, help="VR only: pose stream port.")
     parser.add_argument("--dataset-name", type=str, default="gen3_demo", help="Folder under _data/.")
     parser.add_argument("--repo-id", type=str, default=None, help="Dataset repo id (default local/<name>).")
     parser.add_argument("--task", type=str, default="Gen3 demonstration", help="Task description.")
@@ -111,6 +137,9 @@ def main(argv: list[str] | None = None) -> int:
             args.teleop,
             pos_sensitivity=args.pos_sensitivity,
             rot_sensitivity=args.rot_sensitivity,
+            quest_source=args.quest_source,
+            headset_ip=args.headset_ip,
+            quest_port=args.quest_port,
         ),
         dataset=Gen3DatasetConfig(
             dataset_name=dataset_name,

@@ -5,7 +5,8 @@ shared ``events`` flag dict through :func:`apply_recording_control`:
 
 - keyboard keys (:func:`init_recording_listener`): ``]`` / Enter, ``[``, R, H, G, Esc. These do
   not overlap ``Se3Keyboard`` motion keys and stay active with every action source;
-- device buttons (e.g. Xbox X / B / A / Y / Start / Back via ``LeRobotDeviceTeleop.get_recording_controls``);
+- device buttons via ``LeRobotDeviceTeleop.get_recording_controls`` (Xbox X / B / A / Y / Start / Back;
+  Quest X / Y taps and X / Y / left-stick-click 1 s holds, see ``lerobot_device.RECORDING_BUTTONS``);
 
 ``home`` and ``admittance`` act on the robot; :func:`handle_robot_controls` runs them in the record loop.
 - standard LeRobot ``TeleopEvents`` from any teleop.

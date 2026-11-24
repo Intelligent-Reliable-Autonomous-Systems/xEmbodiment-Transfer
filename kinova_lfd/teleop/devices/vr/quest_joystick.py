@@ -1,151 +1,117 @@
-"""VR joystick controller for Oculus."""
+"""Joystick-style twist teleoperation with Meta Quest Touch controllers."""
 
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
-
-from kinova_lfd.core.np_math import base_to_tcp_twist, euler_xyz_to_rotvec
+import torch
 
 from ..device_base import DeviceBase, DeviceCfg
-from .quest_listener import STALE_AFTER_S, QuestListener, QuestSource, as_pose_np, controller
+from .quest_device import QuestDeviceMixin
+from .quest_listener import STALE_AFTER_S, QuestSource, controller
+
+ROTATE_MODE_GRIP = 0.5  # left grip (ctrl_trigger) above this -> rotation mode
 
 
 @dataclass
 class VRJoystickCfg(DeviceCfg):
-    """Configuration for VR Joystick."""
+    """Configuration for the Quest joystick teleop device."""
 
     gripper_term: bool = True
-    pos_sensitivity: float = 0.15
-    rot_sensitivity: float = 0.15
-    retargeters: None = None
+    pos_sensitivity: float = 0.15  # m/s at full stick deflection
+    rot_sensitivity: float = 0.15  # rad/s at full stick deflection
+    deadzone: float = 0.1  # thumbstick deadzone (Quest sticks rest slightly off zero)
     source: QuestSource = "html"  # "html": server.py + Quest browser, "unity": Meta_for_teleoperation APK
     headset_ip: str = ""  # Quest's IP, used only when source="unity" (shown by the app's IP switch)
     port: int = 5555  # pose stream port (server.py --tcp-port, or the APK's publisher port)
-    reference_frame: str = "base"  # or base
+    reference_frame: str = "base"  # frame the sticks command in: "base" or "tcp"
 
 
-class VRJoystick(DeviceBase):
-    """A Joystick controller for the Oculus VR headset.
+class VRJoystick(QuestDeviceMixin, DeviceBase):
+    """Twist teleoperation from the Touch controllers' sticks, laid out like ``XboxController``.
 
-    Key bindings:
-        ============================== ================= =================
-        Description                    Key (+ve axis)    Key (-ve axis)
-        ============================== ================= =================
-        Toggle gripper (open/close)    RC - A
-        Move along x-axis              RC - Joystick R   RC - Joystick L
-        Move along y-axis              RC - Joystick Up  RC - Joystick Down
-        Move along z-axis              RC - Gripper      RC - Trigger
-        Rotate along x-axis            LC - Joystick R   LC - Joytick L
-        Rotate along y-axis            LC - Joystick Up  LC - Joystick Down
-        Rotate along z-axis            LC - Gripper      LC - Trigger
-        ============================== ================= =================
+    Bindings (signs match the Xbox controller; in the base frame +X is forward, +Y left, +Z up):
+        ============================ ===========================================
+        Move along x / y             Right stick up/down, left/right
+        Move along z                 Left stick up/down
+        Rotation mode (hold)         Left grip: while held, the sticks rotate
+                                     instead of translate
+          Roll (about x)             Right stick left/right
+          Pitch (about y)            Right stick up/down
+          Yaw (about z)              Left stick left/right
+        Gripper (analog)             Right index trigger
+        Gripper (toggle)             A
+        ============================ ===========================================
+
+    The gripper command is ``max(trigger, toggle)`` in [0, 1] (0 = open), like the Xbox RT/RB.
+    X, Y, B, both stick clicks and the long presses are free for ``add_callback`` /
+    ``press_count`` (``LeRobotDeviceTeleop`` uses X / Y / left-stick for recording controls).
+    A stale stream or an untracked controller gives zero motion from that controller.
     """
+
+    reserved_buttons = ("a",)
 
     def __init__(self, cfg: VRJoystickCfg):
         super().__init__(cfg)
-        self._a_clicked = False
-
-        self._additional_callbacks: dict[str, Callable] = {}
-        self._listener = self._make_listener()
-
-    def __del__(self):
-        """Stop the VR joystick listener."""
-        self.stop()
-
-    def start(self) -> None:
-        """(Re)start the pose-stream listener (see ``VR*Cfg.source``)."""
-        if not self._listener.is_running:
-            self._listener = self._make_listener()
-        print(self)
-
-    def _make_listener(self) -> QuestListener:
-        return QuestListener.from_source(self.cfg.source, self.cfg.headset_ip, self.cfg.port)
-
-    def stop(self) -> None:
-        """Stop the pose-stream listener."""
-        if hasattr(self, "_listener") and self._listener.is_running:
-            self._listener.close()
+        self.deadzone = cfg.deadzone
+        self._init_quest()
 
     def __str__(self) -> str:
         msg = f"VR Joystick Controller for SE(3): {self.__class__.__name__}\n"
         msg += "\t--------------------------------------------------\n"
-        msg += "\tToggle gripper (open/close): RC - A\n"
-        msg += "\n"
-        msg += "\tTranslation Controls (Right Controller)\n"
-        msg += "\tMove arm along x-axis: RC - Joystick Right / Left\n"
-        msg += "\tMove arm along y-axis: RC - Joystick Up / Down\n"
-        msg += "\tMove arm along z-axis: RC - Gripper / Trigger\n"
-        msg += "\n"
-        msg += "\tRotation Controls (Left Controller)\n"
-        msg += "\tRotate arm along x-axis: LC - Joystick Right / Left\n"
-        msg += "\tRotate arm along y-axis: LC - Joystick Up / Down\n"
-        msg += "\tRotate arm along z-axis: LC - Gripper / Trigger\n"
-        return msg
+        msg += "\tMove arm along x / y: Right stick up-down / left-right\n"
+        msg += "\tMove arm along z: Left stick up-down\n"
+        msg += "\tRotation mode: hold Left grip, then\n"
+        msg += "\t  Roll: Right stick left-right | Pitch: Right stick up-down | Yaw: Left stick left-right\n"
+        msg += "\tGripper: Right index trigger (analog) or A (toggle)\n"
+        return msg + self._bindings_banner()
 
     # ------------------------------------------------------------------
     # Operations
     # ------------------------------------------------------------------
 
     def reset(self):
-        super().reset()
-        self._a_clicked = False
+        super().reset()  # zero motion, gripper open
+        self._drop_pending_presses()
 
-    def advance(self, tcp_pose_b: np.ndarray) -> np.ndarray:
-        """Return the current command as a tensor.
+    def advance(self, tcp_pose_b: np.ndarray | torch.Tensor) -> np.ndarray | torch.Tensor:
+        """Return ``[vx, vy, vz, wx, wy, wz]`` (TCP twist) plus the gripper command if enabled.
 
-        Args:
-            tcp_pose_b: TCP pose of robot in robot base frame.
-
-        Returns:
-            np.ndarray: [x, y, z, rx, ry, rz] or [x, y, z, rx, ry, rz, gripper]
-
+        Handled by ``DeviceBase.advance`` exactly as for the keyboard and Xbox controller.
         """
-        tcp_pose_b = as_pose_np(tcp_pose_b)
         self._read_latest()
+        return super().advance(tcp_pose_b)
 
-        rot_vec = euler_xyz_to_rotvec(self._delta_rot)
-        if self.frame == "tcp":
-            command = np.concatenate((self._delta_pos, rot_vec), axis=0)
-        elif self.frame == "base":
-            tcp_lin_vel, tcp_ang_vel = base_to_tcp_twist(self._delta_pos, self._delta_rot, tcp_pose_b[3:7])
-            command = np.concatenate((tcp_lin_vel, tcp_ang_vel), axis=0)
-        if self.gripper_term:
-            gripper_value = 1.0 if self._close_gripper else -1.0
-            command = np.concatenate((command, np.asarray([gripper_value])), axis=0)
-        return command
+    def _stick(self, ctrl: dict | None) -> np.ndarray:
+        if ctrl is None:
+            return np.zeros(2)
+        xy = np.asarray(ctrl["thumbstick"], dtype=np.float64)
+        return np.where(np.abs(xy) < self.deadzone, 0.0, xy)
 
     def _read_latest(self) -> None:
-        """Read the latest input from the VR Joystick."""
-        # Stale stream or untracked controller -> zero motion, so the arm never keeps
-        # moving on the last command after a WiFi drop.
+        """Map the latest frame to motion and gripper commands."""
+        # A: gripper toggle (counted on the listener thread, consumed here).
+        if self._take_presses("a") % 2:
+            self._close_gripper = not self._close_gripper
+
         s = self._listener.read_latest(max_age=STALE_AFTER_S)
         rc = controller(s, "right") if s is not None else None
         lc = controller(s, "left") if s is not None else None
-        delta_pos, delta_rot = np.zeros(3), np.zeros(3)
+        rx, ry = self._stick(rc)  # schema: +x right, +y up/forward
+        lx, ly = self._stick(lc)
 
-        # Schema naming: grip_trigger = index (front) trigger, ctrl_trigger = grip (side) trigger.
-        if rc is not None:
-            delta_pos[0] = -rc["thumbstick"][1]
-            delta_pos[1] = -rc["thumbstick"][0]
-            delta_pos[2] = rc["ctrl_trigger"]
-            if rc["grip_trigger"] > 0.05:
-                delta_pos[2] = -rc["grip_trigger"]
-        if lc is not None:
-            delta_rot[0] = -lc["thumbstick"][1]
-            delta_rot[1] = -lc["thumbstick"][0]
-            delta_rot[2] = lc["ctrl_trigger"]
-            if lc["grip_trigger"] > 0.05:
-                delta_rot[2] = -lc["grip_trigger"]
+        delta_pos, delta_rot = np.zeros(3), np.zeros(3)
+        rotate = lc is not None and lc["ctrl_trigger"] > ROTATE_MODE_GRIP
+        if rotate:
+            delta_rot[0] = rx  # roll: right -> +   (Xbox D-pad right)
+            delta_rot[1] = -ry  # pitch: up -> -    (Xbox D-pad up)
+            delta_rot[2] = -lx  # yaw: right -> -   (Xbox LT + right stick right)
+        else:
+            delta_pos[0] = ry  # forward -> +x
+            delta_pos[1] = -rx  # right -> -y
+            delta_pos[2] = ly  # up -> +z
+        # Scale whole arrays so a concurrent reader never sees unscaled values.
         self._delta_pos = delta_pos * self.pos_sensitivity
         self._delta_rot = delta_rot * self.rot_sensitivity
 
-        # Toggle on the press edge only; the headset streams at 72-120 Hz.
-        a_pressed = rc is not None and rc["buttons"]["primary"]
-        if a_pressed and not self._a_clicked:
-            self._close_gripper = not self._close_gripper
-        self._a_clicked = a_pressed
-
-    def add_callback(self, key: Any, func: Callable):
-        pass
+        trigger = float(rc["grip_trigger"]) if rc is not None else 0.0  # index (front) trigger
+        self._gripper_value = max(trigger, float(self._close_gripper))

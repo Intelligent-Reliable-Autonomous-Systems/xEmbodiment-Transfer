@@ -31,6 +31,7 @@ import json
 import socket
 import threading
 import time
+from collections.abc import Callable
 from typing import Any, Literal
 
 import numpy as np
@@ -83,11 +84,22 @@ class QuestListener:
     Connects to ``host:port``, reconnecting every ``reconnect_interval`` seconds while the
     server is unreachable, so the listener can be started before the headset app/server.
     Only the newest complete line of each read is decoded, so lag never builds up.
+
+    ``on_frame(frame)``, if given, runs on the listener thread for every decoded frame (about
+    72 Hz), independent of how often :meth:`read_latest` is polled. Devices use it to catch
+    button presses that a slower control loop could miss.
     """
 
-    def __init__(self, host: str, port: int = 5555, reconnect_interval: float = 1.0) -> None:
+    def __init__(
+        self,
+        host: str,
+        port: int = 5555,
+        reconnect_interval: float = 1.0,
+        on_frame: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
         self.host, self.port = host, port
         self._reconnect_interval = reconnect_interval
+        self._on_frame = on_frame
         self._lock = threading.Lock()
         self._latest: dict[str, Any] | None = None
         self._latest_time = 0.0
@@ -99,14 +111,20 @@ class QuestListener:
         self._thread.start()
 
     @classmethod
-    def from_source(cls, source: QuestSource, headset_ip: str = "", port: int = 5555) -> "QuestListener":
+    def from_source(
+        cls,
+        source: QuestSource,
+        headset_ip: str = "",
+        port: int = 5555,
+        on_frame: Callable[[dict[str, Any]], None] | None = None,
+    ) -> "QuestListener":
         """Listener for the WebXR bridge (``"html"``) or the Unity app on the headset (``"unity"``)."""
         if source == "html":
-            return cls(HTML_SERVER_HOST, port)
+            return cls(HTML_SERVER_HOST, port, on_frame=on_frame)
         if source == "unity":
             if not headset_ip:
                 raise ValueError("source='unity' needs headset_ip (shown by the IP switch in the app's panel).")
-            return cls(headset_ip, port)
+            return cls(headset_ip, port, on_frame=on_frame)
         raise ValueError(f"Unknown Quest source {source!r}; use 'html' or 'unity'.")
 
     @property
@@ -160,6 +178,11 @@ class QuestListener:
                 if isinstance(data, dict):
                     with self._lock:
                         self._latest, self._latest_time = data, time.monotonic()
+                    if self._on_frame is not None:
+                        try:
+                            self._on_frame(data)
+                        except Exception as e:  # a bad callback must not kill the listener
+                            print(f"[QuestListener] on_frame callback error: {e!r}")
                     break
 
     def read_latest(self, max_age: float | None = None) -> dict[str, Any] | None:

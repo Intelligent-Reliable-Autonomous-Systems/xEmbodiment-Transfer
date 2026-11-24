@@ -110,7 +110,7 @@ def make_robot_config(robot_type: str, **overrides) -> RobotConfig:
 
 
 def make_teleop_config(teleop_type: str, **overrides) -> LeRobotDeviceTeleopConfig:
-    """Build a teleop config for a repo device (``"keyboard"`` or ``"xbox"``)."""
+    """Build a teleop config for a repo device (one of ``TELEOP_DEVICES``)."""
     if teleop_type not in TELEOP_DEVICES:
         raise ValueError(f"Unknown teleop type {teleop_type!r}. Use one of {TELEOP_DEVICES}.")
     return LeRobotDeviceTeleopConfig(device=teleop_type, **overrides)
