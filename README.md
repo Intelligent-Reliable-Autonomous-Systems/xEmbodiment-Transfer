@@ -16,6 +16,7 @@ python -m pip install kinova_lfd/envs/base/kortex/kortex_api-2.6.0.post3-py3-non
 pip install -e ."[mujoco,kortex]"
 pip install -e ."[imitation]"
 pip install -e ".[perception]"
+pip install -e ".[vr]"
 ```
 
 ### Testing

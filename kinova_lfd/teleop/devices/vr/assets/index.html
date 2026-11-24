@@ -39,7 +39,10 @@ const pose = t => ({
 });
 
 async function start(mode) {
-  const session = await navigator.xr.requestSession(mode, { requiredFeatures: ['local-floor'] });
+  const session = await navigator.xr.requestSession(mode, {
+    requiredFeatures: ['local-floor'],
+    optionalFeatures: ['hand-tracking'],   // makes src.hand reliable; session still starts without it
+  });
   const gl = document.createElement('canvas').getContext('webgl', { xrCompatible: true });
   session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
   const ref = await session.requestReferenceSpace('local-floor');
@@ -66,6 +69,9 @@ async function start(mode) {
       const gp = src.gamepad;
       out.controllers.push({
         hand: src.handedness,
+        // Bare hands also appear as input sources. src.hand is set when 'hand-tracking' is granted;
+        // Touch controllers always expose a gamepad, so a missing gamepad also means a hand.
+        kind: (src.hand || !src.gamepad) ? 'hand' : 'controller',
         ...(p ? pose(p.transform) : { pos: null, rot: null }),
         buttons: gp ? gp.buttons.map(b => ({ pressed: b.pressed, touched: b.touched, value: round(b.value, 3) })) : [],
         axes: gp ? Array.from(gp.axes, a => round(a, 3)) : [],

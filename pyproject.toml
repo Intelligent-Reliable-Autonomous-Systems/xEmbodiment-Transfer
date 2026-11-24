@@ -29,7 +29,6 @@ dependencies = [
     "gymnasium>=1.1",
     "pynput",
     "opencv-python",
-    "zmq",
     "evdev",
 
 ]
@@ -48,6 +47,13 @@ mujoco = [
 ]
 
 imitation = ["lerobot[training,dataset,diffusion]",]
+
+# Meta Quest teleop (kinova_lfd/teleop/devices/vr/server.py + VRHeadset)
+vr = [
+    "aiohttp",
+    "cryptography",
+    "scipy",
+]
 
 dev = [
     "ruff",

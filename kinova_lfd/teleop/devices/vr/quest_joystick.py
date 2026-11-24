@@ -9,7 +9,7 @@ import numpy as np
 from kinova_lfd.core.np_math import base_to_tcp_twist, euler_xyz_to_rotvec
 
 from ..device_base import DeviceBase, DeviceCfg
-from .joystick_listener import VRJoystickListener
+from .quest_listener import STALE_AFTER_S, QuestListener, QuestSource, as_pose_np, controller
 
 
 @dataclass
@@ -20,8 +20,9 @@ class VRJoystickCfg(DeviceCfg):
     pos_sensitivity: float = 0.15
     rot_sensitivity: float = 0.15
     retargeters: None = None
-    host: str = "192.168.2.33"
-    port: int = 5555
+    source: QuestSource = "html"  # "html": server.py + Quest browser, "unity": Meta_for_teleoperation APK
+    headset_ip: str = ""  # Quest's IP, used only when source="unity" (shown by the app's IP switch)
+    port: int = 5555  # pose stream port (server.py --tcp-port, or the APK's publisher port)
     reference_frame: str = "base"  # or base
 
 
@@ -43,20 +44,27 @@ class VRJoystick(DeviceBase):
     """
 
     def __init__(self, cfg: VRJoystickCfg):
-        self.pos_sensitivity = cfg.pos_sensitivity
-        self.rot_sensitivity = cfg.rot_sensitivity
-        self.gripper_term = cfg.gripper_term
-
-        # Command buffers
-        self._close_gripper = False
-        self._delta_pos = np.zeros(3)
-        self._delta_rot = np.zeros(3)
+        super().__init__(cfg)
+        self._a_clicked = False
 
         self._additional_callbacks: dict[str, Callable] = {}
-        self._listener = VRJoystickListener(host=cfg.host, port=cfg.port)
+        self._listener = self._make_listener()
 
     def __del__(self):
         """Stop the VR joystick listener."""
+        self.stop()
+
+    def start(self) -> None:
+        """(Re)start the pose-stream listener (see ``VR*Cfg.source``)."""
+        if not self._listener.is_running:
+            self._listener = self._make_listener()
+        print(self)
+
+    def _make_listener(self) -> QuestListener:
+        return QuestListener.from_source(self.cfg.source, self.cfg.headset_ip, self.cfg.port)
+
+    def stop(self) -> None:
+        """Stop the pose-stream listener."""
         if hasattr(self, "_listener") and self._listener.is_running:
             self._listener.close()
 
@@ -81,9 +89,8 @@ class VRJoystick(DeviceBase):
     # ------------------------------------------------------------------
 
     def reset(self):
-        self._close_gripper = False
-        self._delta_pos = np.zeros((3,))
-        self._delta_rot = np.zeros((3,))
+        super().reset()
+        self._a_clicked = False
 
     def advance(self, tcp_pose_b: np.ndarray) -> np.ndarray:
         """Return the current command as a tensor.
@@ -95,6 +102,7 @@ class VRJoystick(DeviceBase):
             np.ndarray: [x, y, z, rx, ry, rz] or [x, y, z, rx, ry, rz, gripper]
 
         """
+        tcp_pose_b = as_pose_np(tcp_pose_b)
         self._read_latest()
 
         rot_vec = euler_xyz_to_rotvec(self._delta_rot)
@@ -110,22 +118,34 @@ class VRJoystick(DeviceBase):
 
     def _read_latest(self) -> None:
         """Read the latest input from the VR Joystick."""
-        s = self._listener.read_latest()
+        # Stale stream or untracked controller -> zero motion, so the arm never keeps
+        # moving on the last command after a WiFi drop.
+        s = self._listener.read_latest(max_age=STALE_AFTER_S)
+        rc = controller(s, "right") if s is not None else None
+        lc = controller(s, "left") if s is not None else None
+        delta_pos, delta_rot = np.zeros(3), np.zeros(3)
 
-        if s is not None:
-            self._delta_pos[0] = -s["right_controller"]["inputs"]["joystick"][1] * self.pos_sensitivity
-            self._delta_pos[1] = -s["right_controller"]["inputs"]["joystick"][0] * self.pos_sensitivity
-            self._delta_pos[2] = s["right_controller"]["inputs"]["grip"] * self.pos_sensitivity
-            if s["right_controller"]["inputs"]["trigger"] > 0.05:
-                self._delta_pos[2] = -s["right_controller"]["inputs"]["trigger"] * self.pos_sensitivity
+        # Schema naming: grip_trigger = index (front) trigger, ctrl_trigger = grip (side) trigger.
+        if rc is not None:
+            delta_pos[0] = -rc["thumbstick"][1]
+            delta_pos[1] = -rc["thumbstick"][0]
+            delta_pos[2] = rc["ctrl_trigger"]
+            if rc["grip_trigger"] > 0.05:
+                delta_pos[2] = -rc["grip_trigger"]
+        if lc is not None:
+            delta_rot[0] = -lc["thumbstick"][1]
+            delta_rot[1] = -lc["thumbstick"][0]
+            delta_rot[2] = lc["ctrl_trigger"]
+            if lc["grip_trigger"] > 0.05:
+                delta_rot[2] = -lc["grip_trigger"]
+        self._delta_pos = delta_pos * self.pos_sensitivity
+        self._delta_rot = delta_rot * self.rot_sensitivity
 
-            self._delta_rot[0] = -s["left_controller"]["inputs"]["joystick"][1] * self.rot_sensitivity
-            self._delta_rot[1] = -s["left_controller"]["inputs"]["joystick"][0] * self.rot_sensitivity
-            self._delta_rot[2] = s["left_controller"]["inputs"]["grip"] * self.rot_sensitivity
-            if s["left_controller"]["inputs"]["trigger"] > 0.05:
-                self._delta_rot[2] = -s["left_controller"]["inputs"]["trigger"] * self.rot_sensitivity
-            if s["right_controller"]["inputs"]["A_button"]:
-                self._close_gripper = not self._close_gripper
+        # Toggle on the press edge only; the headset streams at 72-120 Hz.
+        a_pressed = rc is not None and rc["buttons"]["primary"]
+        if a_pressed and not self._a_clicked:
+            self._close_gripper = not self._close_gripper
+        self._a_clicked = a_pressed
 
     def add_callback(self, key: Any, func: Callable):
         pass
