@@ -24,11 +24,17 @@ sudo ip addr add 192.168.1.100/24 dev enx6c6e072d4846
 sudo ip link set enx6c6e072d4846 up
 sudo ip route add 192.168.1.0/24 dev enx6c6e072d4846
 
+### Meta Teleoperation
+Install onto Quest Headset: 
+https://github.com/dongridong/Meta_for_teleoperation
+
+echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="2833", MODE="0666", GROUP="plugdev"' | sudo tee /etc/udev/rules.d/51-android.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+
 adb forward tcp:5555 tcp:5555
 ### Unity app over USB (adb forward tcp:5555 tcp:5555):
-python scripts/record/record_gen3.py --robot kortex_tcp_gen3 --teleop vr_headset --quest-source unity --headset-ip 127.0.0.1 ...
-### Quest browser + quest_server.py:
-python scripts/record/record_gen3.py --teleop vr_joystick --quest-source html ...
+python scripts/record/record_gen3.py --robot kortex_tcp_gen3 --teleop vr_headset
 
 ### Testing
 After installing the above project dependencies, try running 

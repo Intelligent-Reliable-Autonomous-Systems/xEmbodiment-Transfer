@@ -16,12 +16,13 @@ import torch
 from kinova_lfd.envs.base.viewers.mujoco_viewer import MjViewer
 from kinova_lfd.envs.factory import create_env
 from kinova_lfd.teleop.devices import Se3Keyboard
-from kinova_lfd.teleop.factory import add_teleop_device_arg, make_teleop_device
+from kinova_lfd.teleop.factory import add_quest_args, add_teleop_device_arg, make_teleop_device, quest_overrides
 
 # add argparse arguments
 parser = argparse.ArgumentParser(description="Keyboard teleoperation for Kortex environments.")
 parser.add_argument("--task", type=str, default="Mj-Gen3-v0", help="Environment.")
 add_teleop_device_arg(parser, default="keyboard")
+add_quest_args(parser)
 parser.add_argument("--log_dir", type=str, default="exp/tabletop_admittance/", help="Log location")
 parser.add_argument(
     "--save_dir",
@@ -77,7 +78,7 @@ def main() -> None:
 
     env = create_env(args_cli.task, env_cfg)
 
-    teleop_interface = make_teleop_device(args_cli.teleop_device)
+    teleop_interface = make_teleop_device(args_cli.teleop_device, **quest_overrides(args_cli, args_cli.teleop_device))
 
     save_dir = Path(args_cli.save_dir)
     save_dir.mkdir(parents=True, exist_ok=True)

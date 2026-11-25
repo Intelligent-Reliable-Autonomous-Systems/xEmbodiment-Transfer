@@ -18,6 +18,20 @@ from collections.abc import Callable
 from .quest_buttons import EVENT_LABELS, QuestButtons
 from .quest_listener import QuestListener
 
+#: Quest event -> ``DeviceBase`` flag read by ``LfDModerator`` / ``MjViewer`` (standalone teleop).
+#: Each flag is a one-step pulse per press (see ``_poll_moderator_buttons``). These events are not
+#: reserved: LeRobot recording reads the same buttons through ``press_count``.
+MODERATOR_EVENTS: dict[str, str] = {
+    "left_stick_hold": "_home_flag",
+    "left_stick": "_resume_flag",
+    "x_hold": "_stop_flag",
+    "y_hold": "_quit_flag",
+}
+MODERATOR_BANNER = (
+    "\tHome: Left-stick click (hold 1 s) | Resume: Left-stick click (tap)\n"
+    "\tStop: X (hold 1 s) | Quit: Y (hold 1 s)\n"
+)
+
 
 class QuestDeviceMixin:
     """Mixin for ``DeviceBase`` subclasses whose cfg has ``source``, ``headset_ip`` and ``port``."""
@@ -67,8 +81,18 @@ class QuestDeviceMixin:
         return new
 
     def _drop_pending_presses(self) -> None:
-        """Forget own-button presses not yet consumed (used on reset)."""
-        self._seen_own = {event: self._buttons.press_count(event) for event in self.reserved_buttons}
+        """Forget own-button and moderator-button presses not yet consumed (used on reset)."""
+        events = (*self.reserved_buttons, *MODERATOR_EVENTS)
+        self._seen_own = {event: self._buttons.press_count(event) for event in events}
+
+    def _poll_moderator_buttons(self) -> None:
+        """Set the home / resume / stop / quit flags (control thread only).
+
+        A flag is True for exactly one ``advance`` call after its gesture, so a tap is never
+        missed by the consumer polling once per step and never repeats.
+        """
+        for event, flag in MODERATOR_EVENTS.items():
+            setattr(self, flag, self._take_presses(event) > 0)
 
     def _bindings_banner(self) -> str:
         if not self.button_bindings:

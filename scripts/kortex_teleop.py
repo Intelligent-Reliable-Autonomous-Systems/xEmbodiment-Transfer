@@ -7,15 +7,15 @@ Written by Will Solow, 2026.
 
 import argparse
 
-
 from kinova_lfd.agents import DataLogger, LfDModerator
 from kinova_lfd.envs.factory import create_env
-from kinova_lfd.teleop.factory import add_teleop_device_arg, make_teleop_device
+from kinova_lfd.teleop.factory import add_quest_args, add_teleop_device_arg, make_teleop_device, quest_overrides
 
 # add argparse arguments
 parser = argparse.ArgumentParser(description="Keyboard teleoperation for Kortex environments.")
 parser.add_argument("--task", type=str, default="Kortex-TCP-Gen3-v0", help="Environment.")
 add_teleop_device_arg(parser, default="xbox")
+add_quest_args(parser)
 parser.add_argument("--robot_ip", type=str, default="192.168.1.10", help="Robot IP.")
 parser.add_argument("--log_dir", type=str, default="exp/tabletop_admittance/", help="Log location")
 
@@ -32,7 +32,7 @@ def main() -> None:
 
     env = create_env(args_cli.task, env_cfg)
 
-    teleop_interface = make_teleop_device(args_cli.teleop_device)
+    teleop_interface = make_teleop_device(args_cli.teleop_device, **quest_overrides(args_cli, args_cli.teleop_device))
     logger = DataLogger(log_dir=args_cli.log_dir)
 
     env.reset()

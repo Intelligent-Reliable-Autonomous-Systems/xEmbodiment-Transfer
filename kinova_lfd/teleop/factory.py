@@ -41,16 +41,59 @@ def make_teleop_device(name: str, **cfg_overrides: Any) -> DeviceBase:
 
 
 def add_teleop_device_arg(parser: argparse.ArgumentParser, default: str = "keyboard") -> None:
-    """Add ``--teleop_device`` / ``--teleop-device`` (aliases) to the argparser."""
+    """Add ``--teleop_device`` to the argparser."""
     parser.add_argument(
         "--teleop_device",
-        "--teleop-device",
         dest="teleop_device",
         type=str.lower,
         default=default,
         choices=TELEOP_DEVICES,
         help="Device for interacting with the environment.",
     )
+
+
+VR_DEVICES = ("vr_joystick", "vr_headset")
+
+
+def add_quest_args(parser: argparse.ArgumentParser) -> None:
+    """Add the Quest pose-stream flags (``--quest_source``, ``--headset_ip``, ``--quest_port``).
+
+    All default to ``None`` so the VR device's own config defaults apply (see ``quest_overrides``).
+    Dashed spellings (``--quest-source`` ...) are accepted as aliases.
+    """
+    parser.add_argument(
+        "--quest_source",
+        "--quest-source",
+        dest="quest_source",
+        type=str.lower,
+        default=None,
+        choices=("html", "unity"),
+        help="VR only: 'unity' = Meta_for_teleoperation APK, 'html' = quest_server.py + Quest browser "
+        "(default: the device's own default).",
+    )
+    parser.add_argument(
+        "--headset_ip",
+        "--headset-ip",
+        dest="headset_ip",
+        type=str,
+        default=None,
+        help="VR only, unity source: Quest IP (127.0.0.1 with `adb forward tcp:5555 tcp:5555`).",
+    )
+    parser.add_argument(
+        "--quest_port",
+        "--quest-port",
+        dest="quest_port",
+        type=int,
+        default=None,
+        help="VR only: pose stream port (default 5555).",
+    )
+
+
+def quest_overrides(args: argparse.Namespace, device_name: str) -> dict[str, Any]:
+    """``make_teleop_device`` overrides from the ``add_quest_args`` flags (empty for non-VR devices)."""
+    if device_name.lower() not in VR_DEVICES:
+        return {}
+    return {"source": args.quest_source, "headset_ip": args.headset_ip, "port": args.quest_port}
 
 
 def teleop_device_name(device: DeviceBase) -> str:

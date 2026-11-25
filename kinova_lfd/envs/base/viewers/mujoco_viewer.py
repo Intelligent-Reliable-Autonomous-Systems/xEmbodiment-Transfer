@@ -74,6 +74,7 @@ class MjViewer(NativeMujocoViewer):
             resize_size=resize_size,
         )
         self._viewer_closed = False
+        self._prev_home = False  # last DeviceBase.home, for rising-edge detection
 
     @override
     def setup(self) -> None:
@@ -216,6 +217,14 @@ class MjViewer(NativeMujocoViewer):
                 if isinstance(self.policy, DeviceBase):
                     actions = self.policy(self.env._robot_tool_pose_b)
                     action_spec = ActionSpec.TWIST_TCP
+                    # Home (Xbox A, Quest left-stick hold) = the viewer's Enter: reset the env to
+                    # its default pose and reset the device. Rising edge only, since Xbox ``home``
+                    # stays True while A is held; the reset runs on the next loop iteration.
+                    home = bool(self.policy.home)
+                    if home and not self._prev_home:
+                        print("[INFO][MjViewer] Home requested: resetting the environment.")
+                        self.request_reset()
+                    self._prev_home = home
                 else:
                     out = self.policy(obs)
                     actions, action_spec = out if isinstance(out, tuple) else (out, ActionSpec.TWIST_TCP)

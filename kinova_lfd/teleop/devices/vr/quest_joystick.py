@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from ..device_base import DeviceBase, DeviceCfg
-from .quest_device import QuestDeviceMixin
+from .quest_device import MODERATOR_BANNER, QuestDeviceMixin
 from .quest_listener import STALE_AFTER_S, QuestSource, controller
 
 ROTATE_MODE_GRIP = 0.5  # left grip (ctrl_trigger) above this -> rotation mode
@@ -63,6 +63,7 @@ class VRJoystick(QuestDeviceMixin, DeviceBase):
         msg += "\tRotation mode: hold Left grip, then\n"
         msg += "\t  Roll: Right stick left-right | Pitch: Right stick up-down | Yaw: Left stick left-right\n"
         msg += "\tGripper: Right index trigger (analog) or A (toggle)\n"
+        msg += MODERATOR_BANNER
         return msg + self._bindings_banner()
 
     # ------------------------------------------------------------------
@@ -92,6 +93,7 @@ class VRJoystick(QuestDeviceMixin, DeviceBase):
         # A: gripper toggle (counted on the listener thread, consumed here).
         if self._take_presses("a") % 2:
             self._close_gripper = not self._close_gripper
+        self._poll_moderator_buttons()
 
         s = self._listener.read_latest(max_age=STALE_AFTER_S)
         rc = controller(s, "right") if s is not None else None

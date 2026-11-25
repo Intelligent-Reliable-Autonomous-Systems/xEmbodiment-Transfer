@@ -61,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
         choices=TELEOP_DEVICES,
         help=(
             "Teleop device: keyboard = Se3Keyboard, xbox = XboxController, vr_joystick = VRJoystick "
-            "(6-DoF twist + gripper), vr_headset = VRHeadset (follows the right controller, position only)."
+            "(6-DoF twist + gripper), vr_headset = VRHeadset (follows the right controller; hold the grip to rotate)."
         ),
     )
     parser.add_argument(
