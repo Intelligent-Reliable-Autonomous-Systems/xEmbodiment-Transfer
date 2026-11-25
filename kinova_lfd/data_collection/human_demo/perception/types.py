@@ -2,10 +2,13 @@
 
 - :class:`ObjectSpec`: one tracked object (name, SAM3 text prompt, mesh or box size, symmetry).
 - :class:`SegmentationResult`: per-episode masks / boxes / scores for every object.
-- :class:`PoseResult`: per-episode 6D pose trajectory ``T_C_O`` (camera frame) for every object.
-- :class:`HandResult`: per-episode MANO reconstruction of the left and right hand (camera frame).
+- :class:`PoseResult`: per-episode 6D pose trajectory ``T_C_O`` for every object.
+- :class:`HandResult`: per-episode MANO reconstruction of the left and right hand.
 
-Every result type is saved as one ``.npz`` per episode.
+Every result type is saved as one ``.npz`` per episode. Pose and hand results carry a ``frame``:
+``"camera"`` (camera optical frame, what the models produce) or ``"robot"`` (robot base frame, made
+with the AprilTag calibration ``T_B_C``, see ``apriltag/``). The array names do not change with the
+frame, so e.g. ``T_C_O`` holds ``T_B_O`` in a robot-frame result.
 
 Written by Will Solow, 2026.
 """
@@ -201,11 +204,11 @@ class SegmentationResult:
 
 @dataclass
 class PoseResult:
-    """6D pose trajectories of ``M`` objects over ``N`` frames of one episode, in the camera frame."""
+    """6D pose trajectories of ``M`` objects over ``N`` frames of one episode, in ``frame``."""
 
     object_names: list[str]
     T_C_O: np.ndarray
-    """(M, N, 4, 4) float64 object pose in the camera frame; NaN before the first registration."""
+    """(M, N, 4, 4) float64 object pose in ``frame`` (camera, or robot base); NaN before the first registration."""
     valid: np.ndarray
     """(M, N) bool: pose is backed by a SAM3 mask on that frame."""
     registered: np.ndarray
@@ -218,12 +221,17 @@ class PoseResult:
     """(N,) float64 seconds (``frame_index / fps``)."""
     intrinsic_k: np.ndarray
     """(3, 3) float64."""
+    frame: str = "camera"
+    """Frame of ``T_C_O``: ``"camera"`` or ``"robot"``."""
+    T_B_C: np.ndarray | None = None
+    """(4, 4) camera pose in the robot base frame used to make a robot-frame result (``None`` for camera)."""
 
     def save(self, path: str | Path) -> None:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
             path,
+            **_frame_arrays(self.frame, self.T_B_C),
             object_names=np.asarray(self.object_names),
             T_C_O=self.T_C_O.astype(np.float64),
             valid=self.valid.astype(bool),
@@ -239,6 +247,7 @@ class PoseResult:
         with np.load(path) as data:
             return cls(
                 object_names=[str(s) for s in data["object_names"]],
+                **_load_frame(data),
                 **{
                     key: data[key]
                     for key in ("T_C_O", "valid", "registered", "scores", "frame_index", "timestamps", "intrinsic_k")
@@ -248,13 +257,17 @@ class PoseResult:
 
 @dataclass
 class HandResult:
-    """MANO reconstructions of the left and right hand over ``N`` frames of one episode.
+    """MANO reconstructions of the left and right hand over ``N`` frames of one episode, in ``frame``.
 
     The first axis follows ``hand_sides`` (``HAND_SIDES``). Frames where a hand is not detected are
     NaN (``detected`` is False). The MANO parameters are in HaMeR's convention: they always describe
     a *right* MANO hand, and for the left hand they describe the horizontally mirrored hand (mirror
     the x axis of its MANO vertices / joints before adding ``cam_t``). ``keypoints_3d`` /
     ``keypoints_2d`` already have that mirroring applied and are the ones to use downstream.
+
+    In a robot-frame result, ``global_orient`` / ``cam_t`` / ``keypoints_3d`` are in the robot base frame
+    (same convention: posed MANO vertices, mirrored for the left hand, plus ``cam_t``), while
+    ``keypoints_2d`` / ``boxes`` stay in pixels of the camera image.
     """
 
     hand_sides: list[str]
@@ -265,17 +278,17 @@ class HandResult:
     det_scores: np.ndarray
     """(2, N) float32 detector score; 0 where undetected."""
     global_orient: np.ndarray
-    """(2, N, 3, 3) float32 MANO root rotation (camera frame, see class docstring for the left hand)."""
+    """(2, N, 3, 3) float32 MANO root rotation in ``frame`` (see class docstring for the left hand)."""
     hand_pose: np.ndarray
     """(2, N, 15, 3, 3) float32 MANO finger joint rotations."""
     betas: np.ndarray
     """(2, N, 10) float32 MANO shape."""
     cam_t: np.ndarray
-    """(2, N, 3) float64 translation (m) from the MANO frame to the camera frame."""
+    """(2, N, 3) float64 translation (m) from the MANO frame to ``frame``."""
     keypoints_3d: np.ndarray
-    """(2, N, 21, 3) float64 hand joints (OpenPose order) in the camera frame, meters."""
+    """(2, N, 21, 3) float64 hand joints (OpenPose order) in ``frame``, meters."""
     keypoints_2d: np.ndarray
-    """(2, N, 21, 2) float32 ``keypoints_3d`` projected with ``intrinsic_k``, pixels."""
+    """(2, N, 21, 2) float32 camera-frame keypoints projected with ``intrinsic_k``, pixels (any ``frame``)."""
     frame_index: np.ndarray
     """(N,) int64."""
     timestamps: np.ndarray
@@ -284,6 +297,10 @@ class HandResult:
     """(3, 3) float64."""
     detector: str = ""
     """Hand detector the server ran (e.g. ``yolov8``, ``vitpose``)."""
+    frame: str = "camera"
+    """Frame of ``global_orient`` / ``cam_t`` / ``keypoints_3d``: ``"camera"`` or ``"robot"``."""
+    T_B_C: np.ndarray | None = None
+    """(4, 4) camera pose in the robot base frame used to make a robot-frame result (``None`` for camera)."""
 
     _ARRAYS = (
         "detected",
@@ -313,6 +330,7 @@ class HandResult:
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
             path,
+            **_frame_arrays(self.frame, self.T_B_C),
             hand_sides=np.asarray(self.hand_sides),
             detector=np.asarray(self.detector),
             detected=self.detected.astype(bool),
@@ -335,5 +353,25 @@ class HandResult:
             return cls(
                 hand_sides=[str(s) for s in data["hand_sides"]],
                 detector=str(data["detector"]),
+                **_load_frame(data),
                 **{key: data[key] for key in cls._ARRAYS},
             )
+
+
+def _frame_arrays(frame: str, T_B_C: np.ndarray | None) -> dict[str, np.ndarray]:
+    """``frame`` (+ ``T_B_C`` if set) as ``.npz`` entries."""
+    if frame not in ("camera", "robot"):
+        raise ValueError(f"frame must be 'camera' or 'robot', got {frame!r}.")
+    if frame == "robot" and T_B_C is None:
+        raise ValueError("A robot-frame result needs T_B_C.")
+    out = {"frame": np.asarray(frame)}
+    if T_B_C is not None:
+        out["T_B_C"] = np.asarray(T_B_C, dtype=np.float64)
+    return out
+
+
+def _load_frame(data: Any) -> dict[str, Any]:
+    """Inverse of :func:`_frame_arrays` for an open ``.npz``."""
+    # Files written before the frame field existed are camera frame.
+    frame = str(data["frame"]) if "frame" in data else "camera"
+    return {"frame": frame, "T_B_C": data["T_B_C"] if "T_B_C" in data else None}

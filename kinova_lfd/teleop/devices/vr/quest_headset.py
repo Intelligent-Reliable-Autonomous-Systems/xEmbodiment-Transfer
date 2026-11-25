@@ -1,7 +1,7 @@
 """VR headset controller for Oculus."""
 
-from dataclasses import dataclass
 import time
+from dataclasses import dataclass
 from typing import override
 
 import numpy as np

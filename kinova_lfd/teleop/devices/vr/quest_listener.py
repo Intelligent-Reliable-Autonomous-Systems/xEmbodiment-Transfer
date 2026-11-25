@@ -1,4 +1,4 @@
-"""TCP/NDJSON client for Meta Quest pose streams.
+r"""TCP/NDJSON client for Meta Quest pose streams.
 
 Both supported sources speak the same wire format: the schema of the Meta_for_teleoperation
 Unity app (https://github.com/dongridong/Meta_for_teleoperation, ``SCHEMA.md``):

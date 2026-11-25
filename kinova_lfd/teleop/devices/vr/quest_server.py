@@ -1,6 +1,5 @@
-"""
-Quest pose server (WebXR bridge)
---------------------------------
+"""Quest pose server (WebXR bridge).
+
 Serves a WebXR page to the Meta Quest browser over HTTPS, receives head +
 controller poses back over a WebSocket on the same port, and re-serves each
 frame as a TCP/NDJSON stream in the exact wire format of the
@@ -211,7 +210,7 @@ def ensure_cert(ip: str) -> None:
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "quest-pose-server")])
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = datetime.datetime.now(datetime.UTC)
     cert = (
         x509.CertificateBuilder()
         .subject_name(name)

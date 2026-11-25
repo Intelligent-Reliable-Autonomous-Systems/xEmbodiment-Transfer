@@ -101,6 +101,7 @@ perception = [
     "pyglet<2",
     "networkx",
     "ultralytics",
+    "pupil-apriltags",
     "setuptools<81",
 ]
 

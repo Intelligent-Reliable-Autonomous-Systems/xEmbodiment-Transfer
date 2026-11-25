@@ -6,9 +6,14 @@ each dataset root (a LeRobot dataset recorded by ``record_human_demo.py``):
 1. ``segmentation``: segments every object (one SAM3 text concept each) and writes
    ``<root>/segmentation/episode_XXXXXX.npz``;
 2. ``pose``: estimates each object's 6D pose in the camera frame (FoundationPose, from the episode's
-   segmentation file) and writes ``<root>/6d_pose/episode_XXXXXX.npz``;
+   segmentation file) and writes ``<root>/6d_pose/camera_episode_XXXXXX.npz``;
 3. ``hand``: reconstructs the left and right hand (HaMeR, MANO) and writes
-   ``<root>/hand_pose/episode_XXXXXX.npz``.
+   ``<root>/hand_pose/camera_episode_XXXXXX.npz``.
+
+With ``frame="robot"``, each episode is first calibrated from an AprilTag (``apriltag/``): the camera
+pose in the robot base frame ``T_B_C`` goes to ``<root>/camera_pose/episode_XXXXXX.json`` (+ a ``.png``
+check image), and after the pose / hand stages robot-frame copies are written next to the camera-frame
+files as ``robot_episode_XXXXXX.npz``. The camera-frame files are always kept (the overlays use them).
 
 ``<root>/6d_pose/meta.json`` records the objects and object configs, ``<root>/hand_pose/meta.json``
 the hand config. With ``save_overlay``, check videos go to ``<root>/overlay/``:
@@ -33,7 +38,14 @@ from typing import Any, Protocol
 import cv2
 import numpy as np
 
+from kinova_lfd.data_collection.human_demo.perception.apriltag import (
+    AprilTagCfg,
+    AprilTagEstimator,
+    calibrate_episode,
+    convert_episode,
+)
 from kinova_lfd.data_collection.human_demo.perception.episode_io import (
+    FRAMES,
     HAND_DIR,
     POSE_DIR,
     RawEpisode,
@@ -343,6 +355,11 @@ class PerceptionCfg:
     """Draw the palm 6D pose (see ``HandOverlay.palm_pose``) as x / y / z axes in the overlay."""
     hand_palm_axis_len: float = 0.05
     """Length (m) of the palm pose axes."""
+    frame: str = "camera"
+    """``"camera"``: write camera-frame results only. ``"robot"``: also write robot-base-frame copies
+    (``robot_episode_XXXXXX.npz``) using the AprilTag calibration."""
+    apriltag: AprilTagCfg = field(default_factory=AprilTagCfg)
+    """AprilTag used to find the camera in the robot base frame (``frame="robot"``)."""
 
     @property
     def object_stages(self) -> bool:
@@ -358,10 +375,15 @@ class PerceptionPipeline:
             raise ValueError(f"PerceptionCfg.stages must be a non-empty subset of {STAGES}, got {cfg.stages}.")
         if cfg.object_stages and not cfg.objects:
             raise ValueError(f"PerceptionCfg.objects is empty but object stages {OBJECT_STAGES} were requested.")
+        if cfg.frame not in FRAMES:
+            raise ValueError(f"PerceptionCfg.frame must be one of {FRAMES}, got {cfg.frame!r}.")
         self.cfg = cfg
         self.segmenter = make_segmenter(cfg.segmenter) if "segmentation" in cfg.stages else None
         self.pose_estimator = make_pose_estimator(cfg.pose) if "pose" in cfg.stages else None
         self.hand_estimator = make_hand_estimator(cfg.hand) if "hand" in cfg.stages else None
+        self.robot_stages = tuple(s for s in ("pose", "hand") if s in cfg.stages) if cfg.frame == "robot" else ()
+        """Stages that also get a robot-frame result."""
+        self.tag_estimator = AprilTagEstimator(cfg.apriltag, cfg.mano_dir) if self.robot_stages else None
 
     def check_ready(self) -> None:
         """Fail fast if a needed server is not running."""
@@ -395,6 +417,11 @@ class PerceptionPipeline:
         hand_file = hand_path(root, episode_index)
         summary: dict[str, Any] = {}
 
+        if self.tag_estimator is not None:
+            # Calibrate before running any model so a missing / unreadable tag fails fast.
+            summary["camera_pose"] = calibrate_episode(self.tag_estimator, root, episode_index)
+            print(f"  camera_pose: {summary['camera_pose']}")
+
         if self.segmenter is not None:
             summary["segmentation"] = self.segmenter.segment_episode(ep_dir, self.cfg.objects, seg_file)
             print(f"  segmentation: {summary['segmentation']}")
@@ -408,6 +435,11 @@ class PerceptionPipeline:
         if self.hand_estimator is not None:
             summary["hand"] = self.hand_estimator.estimate_episode(ep_dir, hand_file, fps)
             print(f"  hand: {summary['hand']}")
+
+        if self.tag_estimator is not None:
+            summary["robot_frame"] = convert_episode(self.tag_estimator, root, episode_index, self.robot_stages)
+            for stage, path in summary["robot_frame"].items():
+                print(f"  robot frame ({stage}): {path}")
 
         if self.cfg.save_overlay:
             summary["overlay"] = self.render_overlays(root, episode_index, fps)
@@ -455,6 +487,7 @@ class PerceptionPipeline:
             meta = {
                 "created": created,
                 "frame": "camera (T_C_O: object pose in the camera optical frame, meters)",
+                **self._frame_meta("pose", "T_C_O holds T_B_O, the object pose in the robot base frame"),
                 "objects": [o.to_dict() | {"resolved_mesh": str(o.resolve_mesh())} for o in self.cfg.objects],
                 "segmenter": asdict(self.cfg.segmenter),
                 "pose": asdict(self.cfg.pose),
@@ -464,10 +497,23 @@ class PerceptionPipeline:
             meta = {
                 "created": created,
                 "frame": "camera (keypoints_3d / cam_t in the camera optical frame, meters)",
+                **self._frame_meta("hand", "global_orient / cam_t / keypoints_3d in the robot base frame"),
                 "hand_sides": ["left", "right"],
                 "hand": asdict(self.cfg.hand),
             }
             self._write_json(root / HAND_DIR / "meta.json", meta)
+
+    def _frame_meta(self, stage: str, robot_desc: str) -> dict[str, Any]:
+        """Extra meta.json entries describing the robot-frame files of ``stage`` (empty in camera mode)."""
+        if stage not in self.robot_stages:
+            return {}
+        return {
+            "files": {
+                "camera_episode_XXXXXX.npz": "camera frame",
+                "robot_episode_XXXXXX.npz": f"robot base frame ({robot_desc}; T_B_C stored in the file)",
+            },
+            "apriltag": asdict(self.cfg.apriltag),
+        }
 
     @staticmethod
     def _write_json(path: Path, data: dict[str, Any]) -> None:

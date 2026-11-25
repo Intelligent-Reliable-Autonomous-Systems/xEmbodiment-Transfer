@@ -8,7 +8,9 @@ Layout written by ``record_human_demo.py``::
     <dataset_root>/raw/episode_000000/cam_K.txt         # 3x3 intrinsics
 
 Perception outputs live next to ``raw/``: ``<dataset_root>/segmentation/``, ``<dataset_root>/6d_pose/``,
-``<dataset_root>/hand_pose/``, and check videos in ``<dataset_root>/overlay/``.
+``<dataset_root>/hand_pose/``, AprilTag calibrations in ``<dataset_root>/camera_pose/``, and check videos in
+``<dataset_root>/overlay/``. Pose and hand results are named by the frame they are in:
+``<frame>_episode_XXXXXX.npz`` with ``<frame>`` one of ``FRAMES`` (``camera`` or ``robot``).
 
 Written by Will Solow, 2026.
 """
@@ -25,6 +27,9 @@ SEGMENTATION_DIR = "segmentation"
 POSE_DIR = "6d_pose"
 HAND_DIR = "hand_pose"
 OVERLAY_DIR = "overlay"
+CAMERA_POSE_DIR = "camera_pose"
+FRAMES = ("camera", "robot")
+"""Frames pose / hand results can be saved in: the camera optical frame or the robot base frame."""
 _EPISODE_RE = re.compile(r"^episode_(\d+)$")
 
 
@@ -40,12 +45,25 @@ def segmentation_path(dataset_root: str | Path, episode_index: int) -> Path:
     return Path(dataset_root) / SEGMENTATION_DIR / f"{episode_name(episode_index)}.npz"
 
 
-def pose_path(dataset_root: str | Path, episode_index: int) -> Path:
-    return Path(dataset_root) / POSE_DIR / f"{episode_name(episode_index)}.npz"
+def _check_frame(frame: str) -> str:
+    if frame not in FRAMES:
+        raise ValueError(f"frame must be one of {FRAMES}, got {frame!r}.")
+    return frame
 
 
-def hand_path(dataset_root: str | Path, episode_index: int) -> Path:
-    return Path(dataset_root) / HAND_DIR / f"{episode_name(episode_index)}.npz"
+def pose_path(dataset_root: str | Path, episode_index: int, frame: str = "camera") -> Path:
+    """6D pose result ``<root>/6d_pose/<frame>_episode_XXXXXX.npz``."""
+    return Path(dataset_root) / POSE_DIR / f"{_check_frame(frame)}_{episode_name(episode_index)}.npz"
+
+
+def hand_path(dataset_root: str | Path, episode_index: int, frame: str = "camera") -> Path:
+    """Hand pose result ``<root>/hand_pose/<frame>_episode_XXXXXX.npz``."""
+    return Path(dataset_root) / HAND_DIR / f"{_check_frame(frame)}_{episode_name(episode_index)}.npz"
+
+
+def camera_pose_path(dataset_root: str | Path, episode_index: int) -> Path:
+    """AprilTag calibration ``<root>/camera_pose/episode_XXXXXX.json`` (``T_B_C`` + stats)."""
+    return Path(dataset_root) / CAMERA_POSE_DIR / f"{episode_name(episode_index)}.json"
 
 
 def overlay_path(dataset_root: str | Path, episode_index: int, kind: str) -> Path:

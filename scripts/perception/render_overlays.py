@@ -3,8 +3,8 @@
 Like ``track_human_demo.py``, but no model runs (no server needed): the overlays are drawn from the
 ``.npz`` results already on disk. ``--stages`` picks which overlays to render:
 
-    <dataset>/overlay/episode_XXXXXX_objects.mp4     from segmentation/ (+ 6d_pose/ if present)   (object stages)
-    <dataset>/overlay/episode_XXXXXX_hands.mp4       from hand_pose/: MANO mesh, skeleton, palm axes (hand stage)
+    <dataset>/overlay/episode_XXXXXX_objects.mp4     from segmentation/ (+ 6d_pose/camera_* if present)   (object stages)
+    <dataset>/overlay/episode_XXXXXX_hands.mp4       from hand_pose/camera_*: MANO mesh, skeleton, palm axes (hand stage)
     <dataset>/overlay/episode_XXXXXX_combined.mp4    both                                         (object + hand stages)
 
 Existing videos at those paths are overwritten; result files and ``meta.json`` are left untouched.

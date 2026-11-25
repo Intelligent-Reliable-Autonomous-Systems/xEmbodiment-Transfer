@@ -6,13 +6,25 @@ MANO). Pick any subset with ``--stages`` (default: all three). Outputs go next t
 ``raw/`` folder::
 
     <dataset>/segmentation/episode_XXXXXX.npz        masks, boxes, scores per object
-    <dataset>/6d_pose/episode_XXXXXX.npz             T_C_O (camera frame), valid, registered, scores
+    <dataset>/6d_pose/camera_episode_XXXXXX.npz      T_C_O (camera frame), valid, registered, scores
     <dataset>/6d_pose/meta.json                      objects + object configs
-    <dataset>/hand_pose/episode_XXXXXX.npz           MANO params, keypoints (camera frame), boxes per hand
+    <dataset>/hand_pose/camera_episode_XXXXXX.npz    MANO params, keypoints (camera frame), boxes per hand
     <dataset>/hand_pose/meta.json                    hand config
     <dataset>/overlay/episode_XXXXXX_objects.mp4     object check video   (object stages)
     <dataset>/overlay/episode_XXXXXX_hands.mp4       hand check video     (hand stage: MANO mesh, skeleton, palm axes)
     <dataset>/overlay/episode_XXXXXX_combined.mp4    both overlays        (object + hand stages)
+
+With ``--robot-frame``, the camera is located in the robot base frame from an AprilTag seen in the
+first 30 frames of each episode, and robot-frame copies are written as well (same array names, with
+``frame="robot"`` and ``T_B_C`` in the file)::
+
+    <dataset>/camera_pose/episode_XXXXXX.json        T_B_C, T_C_tag, detection stats
+    <dataset>/camera_pose/episode_XXXXXX.png         frame 0 with the tag and robot base axes drawn
+    <dataset>/6d_pose/robot_episode_XXXXXX.npz       T_C_O holds T_B_O (robot base frame)
+    <dataset>/hand_pose/robot_episode_XXXXXX.npz     MANO root + keypoints_3d in the robot base frame
+
+``scripts/perception/convert_frame.py`` makes the robot-frame files from camera-frame results already
+on disk, without running the models.
 
 Start the model servers for the stages you run first (each keeps its weights on the GPU)::
 
@@ -27,6 +39,8 @@ Examples::
       --dataset _data/human_demo --episodes 0 1
     # hands only
     python scripts/perception/track_human_demo.py --dataset _data/human_demo --stages hand --no-overlay
+    # everything, also in the robot base frame (AprilTag id 1, 36h11, 100 mm)
+    python scripts/perception/track_human_demo.py --dataset _data/human_demo --robot-frame
     # object segmentation + hands (no 6D pose)
     python scripts/perception/track_human_demo.py --dataset _data/human_demo --stages segmentation hand
 
@@ -37,6 +51,8 @@ import argparse
 import sys
 
 from kinova_lfd.data_collection.human_demo.perception import STAGES, PerceptionCfg, PerceptionPipeline
+from kinova_lfd.data_collection.human_demo.perception.apriltag import AprilTagCfg
+from kinova_lfd.data_collection.human_demo.perception.apriltag.estimator import DEFAULT_BASE_OFFSET
 from kinova_lfd.data_collection.human_demo.perception.hand import HamerCfg
 from kinova_lfd.data_collection.human_demo.perception.pipeline import OBJECT_STAGES
 from kinova_lfd.data_collection.human_demo.perception.pose import FoundationPoseCfg
@@ -61,6 +77,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="Write check videos to <dataset>/overlay/ per episode.",
     )
+    add_apriltag_args(parser)
     hand_overlay = parser.add_argument_group("hand overlay")
     for name, what in (
         ("mesh", "the shaded MANO mesh"),
@@ -72,6 +89,40 @@ def build_parser() -> argparse.ArgumentParser:
         )
     hand_overlay.add_argument("--hand-palm-axis-len", type=float, default=0.05, help="Palm axis length (m).")
     return parser
+
+
+def add_apriltag_args(parser: argparse.ArgumentParser, robot_frame_flag: bool = True) -> None:
+    """AprilTag / robot-frame arguments (shared with ``convert_frame.py``)."""
+    group = parser.add_argument_group("robot frame (AprilTag)")
+    if robot_frame_flag:
+        group.add_argument(
+            "--robot-frame",
+            action=argparse.BooleanOptionalAction,
+            default=False,
+            help="Also save pose / hand results in the robot base frame (robot_episode_XXXXXX.npz).",
+        )
+    group.add_argument("--tag-id", type=int, default=1, help="AprilTag id.")
+    group.add_argument("--tag-family", type=str, default="tag36h11", help="AprilTag family.")
+    group.add_argument("--tag-size", type=float, default=0.100, help="AprilTag black-square edge length (m).")
+    group.add_argument(
+        "--base-offset",
+        type=float,
+        nargs=7,
+        default=list(DEFAULT_BASE_OFFSET),
+        metavar=("X", "Y", "Z", "QX", "QY", "QZ", "QW"),
+        help="Tag pose in the robot base frame: x y z (m) qx qy qz qw.",
+    )
+    group.add_argument("--tag-frames", type=int, default=30, help="Estimate the camera pose from the first N frames.")
+
+
+def apriltag_cfg_from_args(args: argparse.Namespace) -> AprilTagCfg:
+    return AprilTagCfg(
+        tag_id=args.tag_id,
+        family=args.tag_family,
+        tag_size_m=args.tag_size,
+        base_offset=tuple(args.base_offset),
+        num_frames=args.tag_frames,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -88,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
         hand_draw_skeleton=args.hand_skeleton,
         hand_draw_palm_axes=args.hand_palm_axes,
         hand_palm_axis_len=args.hand_palm_axis_len,
+        frame="robot" if args.robot_frame else "camera",
+        apriltag=apriltag_cfg_from_args(args),
     )
     PerceptionPipeline(cfg).run(args.dataset, args.episodes)
     return 0
