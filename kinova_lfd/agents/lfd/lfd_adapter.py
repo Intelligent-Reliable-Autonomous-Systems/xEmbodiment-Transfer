@@ -1,7 +1,7 @@
 import threading
 from collections.abc import Callable
 from enum import Enum, auto
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 from lerobot.policies.utils import build_inference_frame, make_robot_action
@@ -13,6 +13,51 @@ from kinova_lfd.envs.le_robot.base import TWIST_TCP_KEYS, to_numpy
 from kinova_lfd.imitation.realtime import RealtimeDiffusionController
 from kinova_lfd.teleop.devices import DeviceBase
 from kinova_lfd.teleop.factory import teleop_device_name
+
+
+class PolicyIO(Protocol):
+    """Policy-specific glue between the LeRobot robot and the diffusion controller.
+
+    ``make_batch`` turns a robot observation into a normalized policy batch; ``to_twist`` turns
+    one controller action (robot units) into a 7-d ``TWIST_TCP`` command
+    (``tcp.vx .. tcp.wz, gripper.pos``). ``reset(gripper)`` runs when the policy takes over,
+    with the gripper command currently held by teleop.
+    """
+
+    def reset(self, gripper: float) -> None: ...
+
+    def make_batch(self, obs: dict[str, Any]) -> dict[str, Any]: ...
+
+    def to_twist(self, action: Any, obs: dict[str, Any]) -> np.ndarray: ...
+
+
+class TwistPolicyIO:
+    """Policies trained on ``record_gen3.py`` data: dataset-native features, TWIST_TCP actions."""
+
+    def __init__(
+        self, preprocessor: PolicyProcessorPipeline, ds_features: dict[str, Any], robot: Robot, device: Any
+    ) -> None:
+        policy_keys = tuple(ds_features["action"]["names"])
+        if policy_keys != TWIST_TCP_KEYS:
+            raise ValueError(f"TwistPolicyIO needs a TWIST_TCP policy; got action names {list(policy_keys)}.")
+        self.preprocessor = preprocessor
+        self.ds_features = ds_features
+        self.robot = robot
+        self.device = device
+
+    def reset(self, gripper: float) -> None:
+        del gripper
+
+    def make_batch(self, obs: dict[str, Any]) -> dict[str, Any]:
+        obs_frame = build_inference_frame(
+            observation=obs, ds_features=self.ds_features, device=self.device, robot_type=self.robot.name
+        )
+        return self.preprocessor(obs_frame)
+
+    def to_twist(self, action: Any, obs: dict[str, Any]) -> np.ndarray:
+        del obs
+        robot_action = make_robot_action(action, self.ds_features)
+        return np.asarray([robot_action[key] for key in TWIST_TCP_KEYS], dtype=np.float64)
 
 
 class Mode(Enum):
@@ -56,7 +101,9 @@ class DiffusionTeleopAdapter:
 
     Only TCP twists are sent to the robot: teleop, stop, and the policy all return
     ``ActionSpec.TWIST_TCP``. The policy observation comes from the LeRobot robot
-    (``robot.get_observation()``), matching how the training data was recorded.
+    (``robot.get_observation()``); ``io`` (:class:`PolicyIO`) builds the policy batch and
+    turns each action into a twist: :class:`TwistPolicyIO` for twist-trained policies,
+    ``ImMimicPoseIO`` for absolute-pose (ImMimic) policies.
 
     Outside of POLICY the teleop device's gripper value is the gripper command. When the
     policy hands control back, its last gripper command is copied into the device so
@@ -68,8 +115,7 @@ class DiffusionTeleopAdapter:
         robot: Robot,
         teleop: DeviceBase,
         controller: RealtimeDiffusionController,
-        preprocessor: PolicyProcessorPipeline,
-        ds_features: dict[str, Any],
+        io: PolicyIO,
         max_policy_steps: int = 0,
         done_fn: Callable[[Any], bool] | None = None,
     ) -> None:
@@ -81,8 +127,7 @@ class DiffusionTeleopAdapter:
             teleop: Teleop device (keyboard, Xbox, ...). Devices without an entry in
                 :data:`BINDINGS` (e.g. VR) can move the arm but have no mode buttons.
             controller: Realtime diffusion controller (with postprocessor) producing robot-unit actions.
-            preprocessor: Policy preprocessor pipeline.
-            ds_features: Dataset features filtered to the policy's inputs.
+            io: Observation / action glue for the policy type (:class:`PolicyIO`).
             max_policy_steps: Hand back to teleop after this many policy steps (0 = no limit).
             done_fn: Optional ``done_fn(env) -> bool``; hands back to teleop when it returns True.
 
@@ -90,16 +135,12 @@ class DiffusionTeleopAdapter:
         action_keys = tuple(robot.action_features)
         if action_keys != TWIST_TCP_KEYS:
             raise ValueError(f"DiffusionTeleopAdapter needs a TWIST_TCP robot; got action keys {list(action_keys)}.")
-        policy_keys = tuple(ds_features["action"]["names"])
-        if policy_keys != TWIST_TCP_KEYS:
-            raise ValueError(f"DiffusionTeleopAdapter needs a TWIST_TCP policy; got action names {list(policy_keys)}.")
 
         self.robot = robot
         self.env = robot.env
         self.teleop = teleop
         self.controller = controller
-        self.preprocessor = preprocessor
-        self.ds_features = ds_features
+        self.io = io
         self.max_policy_steps = int(max_policy_steps)
         self.done_fn = done_fn
 
@@ -163,15 +204,8 @@ class DiffusionTeleopAdapter:
 
     def _policy_action(self) -> tuple[np.ndarray, ActionSpec]:
         obs = self.robot.get_observation()
-        obs_frame = build_inference_frame(
-            observation=obs,
-            ds_features=self.ds_features,
-            device=self.controller.policy.config.device,
-            robot_type=self.robot.name,
-        )
-        action = self.controller.step(self.preprocessor(obs_frame))
-        robot_action = make_robot_action(action, self.ds_features)
-        twist = np.asarray([robot_action[key] for key in TWIST_TCP_KEYS], dtype=np.float64)
+        action = self.controller.step(self.io.make_batch(obs))
+        twist = self.io.to_twist(action, obs)
         self._policy_gripper = float(twist[-1])
         self._policy_steps += 1
 
@@ -250,6 +284,7 @@ class DiffusionTeleopAdapter:
         self.controller.reset()
         self._policy_steps = 0
         self._policy_gripper = self._gripper
+        self.io.reset(self._policy_gripper)
         self._set_mode(Mode.POLICY, "Starting diffusion policy")
 
     def _return_to_teleop(self, reason: str) -> None:

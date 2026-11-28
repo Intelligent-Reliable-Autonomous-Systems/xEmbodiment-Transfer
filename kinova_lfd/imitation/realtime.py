@@ -41,6 +41,11 @@ class RealtimeDiffusionController:
     action dimension, to 0 or 1 at :data:`GRIPPER_ROUND_THRESHOLD`. The diffusion output
     is continuous, while the MuJoCo env closes the gripper for any value above 0, so an
     unrounded "open" command such as 0.02 would close it.
+
+    ``skip_stale`` drops, from a chunk produced asynchronously, the leading actions whose
+    time already passed while inference ran (one per control step executed since the
+    observation snapshot). Useful for absolute-pose policies (ImMimic), where executing
+    stale targets pulls the arm back at every replan. At least one action is always kept.
     """
 
     def __init__(
@@ -52,6 +57,7 @@ class RealtimeDiffusionController:
         overlap: float = 0.5,
         postprocessor: Callable[[Tensor], Tensor] | None = None,
         round_gripper: bool = False,
+        skip_stale: bool = False,
     ) -> None:
         if not 0.0 < overlap <= 1.0:
             raise ValueError(f"overlap must be in (0, 1], got {overlap}")
@@ -64,6 +70,7 @@ class RealtimeDiffusionController:
         self.overlap = float(overlap)
         self.postprocessor = postprocessor
         self.round_gripper = bool(round_gripper)
+        self.skip_stale = bool(skip_stale)
 
         self.chunk_len = compute_chunk_len(
             control_hz=self.control_hz,
@@ -78,7 +85,8 @@ class RealtimeDiffusionController:
         self._lock = threading.Lock()
         self._infer_thread: threading.Thread | None = None
         self._infer_generation = 0
-        self._pending: tuple[int, list[Tensor]] | None = None
+        self._pending: tuple[int, list[Tensor], int] | None = None
+        self._executed_total = 0  # control steps executed since reset (for skip_stale)
         self._replan_count = 0
         self._warmup_done = False
 
@@ -90,6 +98,7 @@ class RealtimeDiffusionController:
             self._executed_since_plan = 0
             self._last_action = None
             self._pending = None
+            self._executed_total = 0
             self._warmup_done = False
         self.policy.reset()
 
@@ -106,6 +115,7 @@ class RealtimeDiffusionController:
 
         action = self._pop_action()
         self._executed_since_plan += 1
+        self._executed_total += 1
         return action
 
     def _ingest_observation(self, batch: dict[str, Tensor]) -> None:
@@ -148,6 +158,7 @@ class RealtimeDiffusionController:
             if self._infer_thread is not None and self._infer_thread.is_alive():
                 return
             generation = self._infer_generation
+            snapshot_step = self._executed_total
         obs = self._snapshot_obs_batch()
 
         def worker() -> None:
@@ -159,7 +170,7 @@ class RealtimeDiffusionController:
             with self._lock:
                 if generation != self._infer_generation:
                     return
-                self._pending = (generation, chunk)
+                self._pending = (generation, chunk, snapshot_step)
 
         thread = threading.Thread(target=worker, name="diffusion-replan", daemon=True)
         with self._lock:
@@ -202,10 +213,13 @@ class RealtimeDiffusionController:
                     self._infer_thread = None
         if pending is None:
             return
-        generation, chunk = pending
+        generation, chunk, snapshot_step = pending
         with self._lock:
             if generation != self._infer_generation:
                 return
+            if self.skip_stale:
+                stale = self._executed_total - snapshot_step
+                chunk = chunk[min(stale, len(chunk) - 1) :]
             # Replace unused open-loop tail with the new plan.
             self._actions.clear()
             self._actions.extend(chunk)

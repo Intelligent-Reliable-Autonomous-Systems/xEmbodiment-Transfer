@@ -100,8 +100,6 @@ class PoseToTwistConfig:
     max_lin_speed: float = 0.15  # m/s
     max_ang_speed: float = 0.5  # rad/s
     track_orientation: bool = True  # False: position only (angular twist = 0)
-    round_gripper: bool = True
-    gripper_threshold: float = 0.5
     max_pos_error: float = 0.10  # m; larger errors -> hold (zero twist) and report
     min_z: float | None = 0.0  # clamp target height (base frame); None disables
 
@@ -126,9 +124,7 @@ class PoseToTwist:
         if cfg.min_z is not None:
             p_star[2] = max(p_star[2], cfg.min_z)
         r_star = rot6d_to_matrix(target[3:9])
-        gripper = float(target[9])
-        if cfg.round_gripper:
-            gripper = float(gripper >= cfg.gripper_threshold)
+        gripper = float(target[9])  # rounding, if wanted, is done by RealtimeDiffusionController
 
         e_p = p_star - pos
         e_r = Rotation.from_matrix(r_star @ rot.T).as_rotvec()
