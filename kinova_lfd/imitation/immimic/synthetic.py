@@ -4,7 +4,7 @@ No robot demos exist yet, so this writes a LeRobot dataset with exactly the feat
 ``record_gen3.py`` records for ``mj_gen3`` (built through the same LeRobot feature pipeline):
 
 - ``observation.state``: ``joint_1..7.pos``, ``gripper.pos``, ``ee.x, ee.y, ee.z, ee.qx, ee.qy, ee.qz, ee.qw``
-- ``action``: TCP twist ``tcp.vx .. tcp.wz`` + ``gripper.pos`` (TWIST_TCP)
+- ``action``: tool-frame TCP twist ``tcp.vx .. tcp.wz`` + ``gripper.pos`` (TWIST_TCP)
 - ``observation.images.wrist`` / ``observation.images.tabletop``: (480, 640, 3) video
 
 EE trajectories are copies of a retargeted human trajectory, slowed down (teleop is slower than
@@ -88,8 +88,10 @@ def make_synthetic_robot_dataset(
         rot = Rotation.from_euler("x", np.pi) * Rotation.from_euler("z", yaw[:, None])  # top-down tool
         quat = rot.as_quat()  # (x, y, z, w)
         nxt = np.minimum(np.arange(n) + 1, n - 1)
-        lin = (pos[nxt] - pos) * fps
-        ang = (rot[nxt] * rot.inv()).as_rotvec() * fps
+        # TWIST_TCP is a tool-frame twist (as recorded on both backends): rotate the base-frame
+        # finite differences by the current tool orientation.
+        lin = rot.inv().apply((pos[nxt] - pos) * fps)
+        ang = rot.inv().apply((rot[nxt] * rot.inv()).as_rotvec() * fps)
         joints = JOINT_HOME + rng.normal(0, 0.05, (n, 7))
         grip_meas = np.concatenate([[grip[0]], grip[:-1]]) * 0.8
         for t in range(n):

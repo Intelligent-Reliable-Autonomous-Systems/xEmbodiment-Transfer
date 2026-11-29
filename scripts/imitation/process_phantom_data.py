@@ -47,6 +47,12 @@ def build_parser() -> argparse.ArgumentParser:
     g = p.add_argument_group("hand / action")
     g.add_argument("--hand", choices=("auto", "left", "right"), default=d.hand)
     g.add_argument("--unconstrained-hand", action="store_true", help="Masquerade HandModel instead of Phantom's.")
+    g.add_argument(
+        "--orientation",
+        choices=("hand", "topdown"),
+        default=d.orientation,
+        help="hand: copy the hand orientation (phantom); topdown: vertical approach, yaw from the hand.",
+    )
     g.add_argument("--gap-fill", choices=("linear", "hold"), default=d.gap_fill)
     g.add_argument("--depth-align", action="store_true", help="Align HaMeR keypoints to the depth (phantom hand3d).")
     g.add_argument("--no-smooth", action="store_true", help="Skip GP / SLERP smoothing.")
@@ -75,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg = PhantomConfig(
         hand=args.hand,
         constrained_hand=not args.unconstrained_hand,
+        orientation=args.orientation,
         gap_fill=args.gap_fill,
         depth_align=args.depth_align,
         smooth=not args.no_smooth,
@@ -103,7 +110,8 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"  {r.episode_index:4d}  {r.hand:5s} frames {r.output_frames:4d}/{r.source_frames:<4d} "
             f"(from {r.first_frame}, detected {r.detected_frames})  arm mask: {r.arm_mask_method}  "
-            f"closed: {r.closed_frames}  IK err mean/max: {r.ik_pos_err_mean * 1e3:.1f}/{r.ik_pos_err_max * 1e3:.1f} mm  "
+            f"closed: {r.closed_frames}  "
+            f"IK err mean/max: {r.ik_pos_err_mean * 1e3:.1f}/{r.ik_pos_err_max * 1e3:.1f} mm  "
             f"invalid: {len(r.invalid_frames)}  ({r.seconds:.0f}s)"
         )
     ok = sum(not r.error for r in reports)

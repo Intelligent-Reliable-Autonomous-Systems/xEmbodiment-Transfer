@@ -23,6 +23,7 @@ from kinova_lfd.agents.lfd.util import (
     camera_size_overrides,
     cube_goal_done_fn,
     load_diffusion_bundle,
+    make_policy_io,
     policy_camera_flags,
     require_twist_tcp,
 )
@@ -73,6 +74,7 @@ def main() -> None:
         f"[INFO][LFD-TELEOP] task={robot_cfg.task_name} dt={bundle.dt * 1000:g} ms "
         f"cameras={[k.removeprefix('observation.images.') for k in bundle.image_keys]} "
         f"chunk={controller.chunk_len} replan_after={controller.replan_after}"
+        + (" policy=ImMimic absolute pose -> TCP twist" if bundle.is_immimic else "")
     )
 
     teleop = make_teleop_device(
@@ -84,8 +86,7 @@ def main() -> None:
         robot,
         teleop,
         controller=controller,
-        preprocessor=bundle.preprocessor,
-        ds_features=bundle.ds_features,
+        io=make_policy_io(bundle, args_cli, robot),
         max_policy_steps=args_cli.max_policy_steps,
         done_fn=cube_goal_done_fn(args_cli.success_delta),
     )

@@ -209,7 +209,10 @@ class DiffusionTeleopAdapter:
         self._policy_gripper = float(twist[-1])
         self._policy_steps += 1
 
-        if self.max_policy_steps > 0 and self._policy_steps >= self.max_policy_steps:
+        stop_reason = getattr(self.io, "stop_reason", None)
+        if stop_reason:
+            self._return_to_teleop(f"Safety stop: {stop_reason}")
+        elif self.max_policy_steps > 0 and self._policy_steps >= self.max_policy_steps:
             self._return_to_teleop(f"Reached {self.max_policy_steps} policy steps")
         elif self.done_fn is not None and self.done_fn(self.env):
             self._return_to_teleop("Policy task complete")

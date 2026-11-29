@@ -142,3 +142,56 @@ class PoseToTwist:
 def _clip_norm(x: np.ndarray, limit: float) -> np.ndarray:
     n = float(np.linalg.norm(x))
     return x * (limit / n) if n > limit > 0 else x
+
+
+class ImMimicPoseIO:
+    """:class:`kinova_lfd.agents.lfd.lfd_adapter.PolicyIO` for ImMimic absolute-pose policies.
+
+    Builds the 10-d state from the measured tool pose plus the last gripper command, and converts
+    each predicted pose into a tool-frame twist with :class:`PoseToTwist`. When the error guard
+    trips, ``stop_reason`` is set and the adapter hands control back to teleop.
+    """
+
+    def __init__(
+        self,
+        preprocessor,
+        image_keys: list[str],
+        image_shape: tuple[int, int],
+        device: torch.device | str,
+        converter: PoseToTwist,
+    ) -> None:
+        self.preprocessor = preprocessor
+        self.image_keys = list(image_keys)
+        self.image_shape = tuple(image_shape)
+        self.device = device
+        self.converter = converter
+        self._gripper = 0.0
+        self.stop_reason: str | None = None
+
+    def reset(self, gripper: float) -> None:
+        self._gripper = float(gripper)
+        self.stop_reason = None
+
+    def make_batch(self, obs: dict[str, Any]) -> dict[str, torch.Tensor]:
+        batch = build_immimic_batch(obs, self._gripper, self.image_keys, self.image_shape, self.device)
+        return self.preprocessor(batch)
+
+    def to_twist(self, action: Any, obs: dict[str, Any]) -> np.ndarray:
+        target = action.detach().cpu().numpy() if isinstance(action, torch.Tensor) else np.asarray(action)
+        pos, rot = ee_pose_from_observation(obs)
+        twist, ok = self.converter(target.reshape(-1), pos, rot)
+        if not ok:
+            self.stop_reason = (
+                f"Target pose {self.converter.last_pos_error * 100:.1f} cm from the tool "
+                f"(limit {self.converter.cfg.max_pos_error * 100:.0f} cm)"
+            )
+        self._gripper = float(twist[-1])
+        return twist
+
+
+def policy_image_shape(policy) -> tuple[int, int]:
+    """``(H, W)`` the policy's cameras were trained at (all ImMimic cameras share one shape)."""
+    shapes = {tuple(ft.shape[-2:]) for ft in policy.config.image_features.values()}
+    if len(shapes) > 1:
+        raise ValueError(f"ImMimic policy cameras have different shapes: {shapes}")
+    return shapes.pop() if shapes else (0, 0)

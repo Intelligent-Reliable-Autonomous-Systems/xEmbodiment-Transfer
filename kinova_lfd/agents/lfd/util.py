@@ -12,6 +12,15 @@ from lerobot.policies.diffusion import DiffusionPolicy
 from lerobot.processor import PolicyProcessorPipeline
 from lerobot.robots import Robot
 
+from kinova_lfd.agents.lfd.lfd_adapter import PolicyIO, TwistPolicyIO
+from kinova_lfd.imitation.immimic.deploy import (
+    ImMimicPoseIO,
+    PoseToTwist,
+    PoseToTwistConfig,
+    is_immimic_checkpoint,
+    load_immimic_settings,
+    policy_image_shape,
+)
 from kinova_lfd.imitation.play import (
     load_dataset_info,
     load_diffusion_policy,
@@ -38,6 +47,11 @@ class DiffusionBundle:
     dt: float
     pretrained_dir: Path
     device: torch.device
+    immimic: Any = None  # ImMimicSettings for absolute-pose ImMimic checkpoints, else None
+
+    @property
+    def is_immimic(self) -> bool:
+        return self.immimic is not None
 
 
 def add_diffusion_args(parser: argparse.ArgumentParser) -> None:
@@ -81,6 +95,30 @@ def add_diffusion_args(parser: argparse.ArgumentParser) -> None:
     )
 
     parser.add_argument(
+        "--skip-stale",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Drop actions of an async chunk whose time passed during inference (useful for ImMimic poses).",
+    )
+    pose = parser.add_argument_group("ImMimic pose -> twist (absolute-pose checkpoints only)")
+    pose.add_argument("--pose-gain", type=float, default=1.0, help="Fraction of the pose error closed per step.")
+    pose.add_argument("--max-lin-speed", type=float, default=0.15, help="Twist linear speed limit (m/s).")
+    pose.add_argument("--max-ang-speed", type=float, default=0.5, help="Twist angular speed limit (rad/s).")
+    pose.add_argument(
+        "--track-orientation",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Track the predicted orientation (--no-track-orientation: position only).",
+    )
+    pose.add_argument(
+        "--max-pos-error",
+        type=float,
+        default=0.10,
+        help="Hand back to teleop if a target pose is farther than this from the tool (m).",
+    )
+    pose.add_argument("--min-z", type=float, default=0.0, help="Clamp target height in the base frame (m).")
+
+    parser.add_argument(
         "--max-policy-steps",
         type=int,
         default=0,
@@ -101,6 +139,8 @@ def load_diffusion_bundle(args: argparse.Namespace) -> DiffusionBundle:
         device=str(device),
         inference_steps=args.inference_steps,
     )
+    if is_immimic_checkpoint(pretrained_dir):
+        return _load_immimic_bundle(args, policy, preprocessor, postprocessor, pretrained_dir, device)
     ds_features = load_play_features(pretrained_dir=pretrained_dir, policy=policy, dataset=args.dataset)
     task_name, action_spec, dt = playback_settings(
         load_dataset_info(pretrained_dir=pretrained_dir, dataset=args.dataset)
@@ -116,6 +156,62 @@ def load_diffusion_bundle(args: argparse.Namespace) -> DiffusionBundle:
         dt=dt,
         pretrained_dir=pretrained_dir,
         device=device,
+    )
+
+
+def _load_immimic_bundle(
+    args: argparse.Namespace,
+    policy: DiffusionPolicy,
+    preprocessor: PolicyProcessorPipeline,
+    postprocessor: PolicyProcessorPipeline,
+    pretrained_dir: Path,
+    device: torch.device,
+) -> DiffusionBundle:
+    """ImMimic checkpoints: absolute-pose actions sent as TCP twists, timing from immimic_config.json."""
+    settings = load_immimic_settings(pretrained_dir)
+    task_name = "Mj-Gen3-v0"
+    try:
+        task_name, _, _ = playback_settings(
+            load_dataset_info(pretrained_dir=pretrained_dir, dataset=args.dataset or settings.robot_dataset)
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"[WARN][LFD-TELEOP] Could not read the robot dataset ({exc}); using task {task_name}.")
+    return DiffusionBundle(
+        policy=policy,
+        preprocessor=preprocessor,
+        postprocessor=postprocessor,
+        ds_features={},  # cameras are captured at native size and resized like in training
+        image_keys=policy_image_keys(policy),
+        task_name=task_name,
+        action_spec="TWIST_TCP",
+        dt=settings.dt,
+        pretrained_dir=pretrained_dir,
+        device=device,
+        immimic=settings,
+    )
+
+
+def make_policy_io(bundle: DiffusionBundle, args: argparse.Namespace, robot: Robot) -> PolicyIO:
+    """Observation / action glue for the checkpoint type (twist-trained or ImMimic absolute pose)."""
+    if not bundle.is_immimic:
+        return TwistPolicyIO(bundle.preprocessor, bundle.ds_features, robot, bundle.policy.config.device)
+    converter = PoseToTwist(
+        PoseToTwistConfig(
+            dt=robot.env.step_dt,
+            gain=args.pose_gain,
+            max_lin_speed=args.max_lin_speed,
+            max_ang_speed=args.max_ang_speed,
+            track_orientation=args.track_orientation,
+            max_pos_error=args.max_pos_error,
+            min_z=args.min_z,
+        )
+    )
+    return ImMimicPoseIO(
+        bundle.preprocessor,
+        bundle.image_keys,
+        policy_image_shape(bundle.policy),
+        bundle.policy.config.device,
+        converter,
     )
 
 
@@ -190,6 +286,7 @@ def build_realtime_controller(
         overlap=args.overlap,
         postprocessor=bundle.postprocessor,
         round_gripper=args.round_gripper,
+        skip_stale=args.skip_stale,
     )
 
 
