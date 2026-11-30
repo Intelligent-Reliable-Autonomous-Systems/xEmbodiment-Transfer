@@ -190,13 +190,28 @@ class KortexViewer:
         return True
 
     def _hold_robot(self) -> None:
-        """Send a single zero twist (gripper unchanged) so the arm stops on exit."""
+        """Stop the arm on exit (gripper unchanged).
+
+        Uses the policy's ``hold_action()`` when it has one, otherwise a zero twist, then
+        ``env.stop_motion()`` when available so joint-speed commands are cancelled too.
+        """
         try:
-            prev = np.asarray(getattr(self.env, "_prev_actions", np.zeros(7))).reshape(-1)
-            gripper = float(prev[-1]) if prev.size else 0.0
-            self.env.step(np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, gripper]), action_spec=ActionSpec.TWIST_TCP)
+            hold = getattr(self.policy, "hold_action", None)
+            if callable(hold):
+                action, action_spec = hold()
+            else:
+                prev = np.asarray(getattr(self.env, "_prev_actions", np.zeros(7))).reshape(-1)
+                gripper = float(prev[-1]) if prev.size else 0.0
+                action, action_spec = np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, gripper]), ActionSpec.TWIST_TCP
+            self.env.step(np.asarray(action, dtype=np.float64).reshape(-1), action_spec=action_spec)
         except Exception:
             pass
+        stop_motion = getattr(self.env, "stop_motion", None)
+        if callable(stop_motion):
+            try:
+                stop_motion()
+            except Exception:
+                pass
 
     def _fetch_frames(self) -> tuple[RgbdFrame, RgbdFrame]:
         """Latest ``(wrist, tabletop)`` RGB-D frames; called on the preview thread."""

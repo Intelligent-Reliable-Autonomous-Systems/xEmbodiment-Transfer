@@ -58,6 +58,13 @@ class Gen3KortexTcpEnvCfg(KortexTcpEnvCfg):
 
     arm_joint_names = ["joint_1", "joint_2", "joint_3", "joint_4", "joint_5", "joint_6", "joint_7"]
 
+    # Gen3 7-DoF joint position limits (rad). Joints 1, 3, 5, 7 are continuous.
+    arm_joint_lower_limits = [-np.inf, -2.24, -np.inf, -2.57, -np.inf, -2.09, -np.inf]
+    arm_joint_upper_limits = [np.inf, 2.24, np.inf, 2.57, np.inf, 2.09, np.inf]
+
+    # Gen3 7-DoF max joint speeds (rad/s): large actuators (1-4) 79.6 deg/s, small (5-7) 69.9 deg/s.
+    arm_joint_velocity_limits = [1.39, 1.39, 1.39, 1.39, 1.22, 1.22, 1.22]
+
     dry_run = False
 
 
@@ -97,6 +104,11 @@ class Gen3KortexTcpEnv(KortexTcpEnv):
         self._current_prev_actions = np.zeros(shape=(7,))
 
         self._curr_gripper_goal = None
+
+        # Joint limits, ordered like ``joint_names`` (arm joints, then the gripper in [0, 1]).
+        self._current_lower_joint_limits = np.asarray([*self.cfg.arm_joint_lower_limits, 0.0], dtype=np.float64)
+        self._current_upper_joint_limits = np.asarray([*self.cfg.arm_joint_upper_limits, 1.0], dtype=np.float64)
+        self.arm_joint_velocity_limits = np.asarray(self.cfg.arm_joint_velocity_limits, dtype=np.float64)
 
         self._curr_motion_goal = None
         self._new_motion_goal = False
@@ -144,6 +156,47 @@ class Gen3KortexTcpEnv(KortexTcpEnv):
         self._update_robot_info()
         self._next_step_time = time.perf_counter()
         return reached
+
+    def move_to_joint_pose(self, joint_pos: np.ndarray, timeout: float = 30.0) -> bool:
+        """Blocking reach to arm ``joint_pos`` (rad, 7 arm joints [+ gripper]). Leaves admittance.
+
+        Returns:
+            True if the target was reached before ``timeout``.
+
+        """
+        joint_pos = np.asarray(joint_pos, dtype=np.float64).reshape(-1)
+        self._curr_motion_goal = None
+        self._publish_admittance(joint_pos, ActionSpec.JOINTS_POS)
+        if joint_pos.shape[0] > len(self.arm_joint_names):
+            self._publish_gripper(joint_pos, ActionSpec.JOINTS_POS)
+
+        action = Base_pb2.Action()
+        action.name = "Joint Angles Action"
+        action.application_data = ""
+        # Kortex expects degrees in [0, 360).
+        for i, angle in enumerate(np.mod(np.rad2deg(joint_pos[: len(self.arm_joint_names)]), 360.0)):
+            joint_angle = action.reach_joint_angles.joint_angles.joint_angles.add()
+            joint_angle.joint_identifier = i
+            joint_angle.value = float(angle)
+
+        event = threading.Event()
+        handle = self.kortex.OnNotificationActionTopic(
+            self._check_for_end_or_abort(event), Base_pb2.NotificationOptions()
+        )
+        try:
+            self.kortex.ExecuteAction(action)
+            reached = event.wait(timeout)
+        finally:
+            self.kortex.Unsubscribe(handle)
+        if not reached:
+            self.kortex.Stop()
+        self._update_robot_info()
+        self._next_step_time = time.perf_counter()
+        return reached
+
+    def stop_motion(self) -> None:
+        """Stop any arm motion immediately (joint speeds, twists, and actions)."""
+        self.kortex.Stop()
 
     def _pre_process_action(self, actions: np.ndarray, action_spec: ActionSpec | None = None) -> np.ndarray:
         """Pre process the robot action.
