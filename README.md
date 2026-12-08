@@ -32,6 +32,8 @@ echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="2833", MODE="0666", GROUP="plugdev"' | 
 sudo udevadm control --reload-rules
 sudo udevadm trigger
 
+Quest IP on DRL_24: 192.168.2.118
+
 adb forward tcp:5555 tcp:5555
 ### Unity app over USB (adb forward tcp:5555 tcp:5555):
 python scripts/record/record_gen3.py --robot kortex_tcp_gen3 --teleop vr_headset
@@ -47,6 +49,38 @@ To test the recording script in Mujoco, run:
 ```bash 
 python3 scripts/record/record_gen3.py
 ``` 
+
+# OpenVLA Baseline
+The OpenVLA server runs in its own `openvla` conda env. The `openvla/openvla-7b` checkpoint
+loads its model code from Hugging Face, and that code needs `transformers==4.40.1` and
+`timm` 0.9.x. Those versions conflict with the `imitation` (lerobot) and `perception` (SAM3) extras
+in `xembody`. The robot-side client (`scripts/baselines/vla.py`) stays in `xembody` and talks to the
+server over HTTP.
+
+## Installation
+```bash
+conda create -n openvla python=3.12
+conda activate openvla
+cd xEmbodiment-Transfer
+# Install torch first from the CUDA 12.8 index: the PyPI build of torch 2.7.1 is CUDA 12.6 and has no
+# kernels for RTX 50xx (Blackwell, compute capability 12.0) GPUs.
+pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu128
+pip install -e ".[vla]"
+```
+The weights are loaded 4-bit quantized (bitsandbytes NF4, ~7 GB of VRAM) so the 7B model fits on a
+12 GB GPU. The first start downloads ~15 GB of weights to `~/.cache/huggingface`.
+
+## Running
+Start the server (it keeps the weights on the GPU between runs):
+```bash
+conda activate openvla
+openvla_server            # http://127.0.0.1:8004
+```
+Then, in another terminal:
+```bash
+conda activate xembody
+python -m scripts.baselines.vla --instruction "pick up the red cube"
+```
 
 # Human Demonstrations: Object Tracking
 

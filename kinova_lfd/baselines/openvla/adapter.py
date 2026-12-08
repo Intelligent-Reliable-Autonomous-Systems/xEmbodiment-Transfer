@@ -3,7 +3,9 @@
 Teleop <-> OpenVLA handoff on the real Gen3.
 
 - :class:`VlaActionToTwist` turns one OpenVLA delta action (per step of its training dataset)
-  into a ``TWIST_TCP`` command: deltas / ``action_dt``, axis remap, speed limits, gripper flip.
+  into a base-frame twist: deltas / ``action_dt``, axis remap, speed limits, gripper flip.
+  :func:`base_twist_to_tcp` then rotates it into the tool frame that ``TWIST_TCP`` commands use
+  (Kortex ``CARTESIAN_REFERENCE_FRAME_TOOL``), with the TCP orientation of each control step.
 - :class:`AsyncVlaWorker` queries the OpenVLA server on its own thread so the ~200 ms inference
   never blocks the control loop. The control thread hands it a fresh frame whenever it is idle.
 - :class:`VlaTeleopAdapter` is the :class:`KortexViewer` policy: the mode machine and gripper
@@ -22,6 +24,7 @@ from lerobot.robots import Robot
 
 from kinova_lfd.agents.teleop_handoff import PolicyTeleopAdapterBase
 from kinova_lfd.baselines.openvla.open_vla import OpenVlaClient
+from kinova_lfd.core.np_math import base_to_tcp_twist
 from kinova_lfd.core.specs import ActionSpec
 from kinova_lfd.envs.le_robot.base import TWIST_TCP_KEYS
 from kinova_lfd.teleop.devices import DeviceBase
@@ -72,7 +75,11 @@ class VlaActionToTwistCfg:
 
 
 class VlaActionToTwist:
-    """OpenVLA ``[dx, dy, dz, droll, dpitch, dyaw, grip]`` -> ``TWIST_TCP`` ``[vx, vy, vz, wx, wy, wz, grip]``."""
+    """OpenVLA ``[dx, dy, dz, droll, dpitch, dyaw, grip]`` -> base-frame ``[vx, vy, vz, wx, wy, wz, grip]``.
+
+    OpenVLA (Bridge) deltas are in the robot base frame, and so is the returned twist; rotate it
+    with :func:`base_twist_to_tcp` before sending it as ``TWIST_TCP``.
+    """
 
     def __init__(self, cfg: VlaActionToTwistCfg) -> None:
         """Validate ``cfg`` and precompute the axis remap."""
@@ -86,7 +93,7 @@ class VlaActionToTwist:
         self.rot_sign = float(np.sign(np.linalg.det(matrix)))
 
     def __call__(self, action: np.ndarray) -> np.ndarray:
-        """Convert one 7-d OpenVLA action into a 7-d ``TWIST_TCP`` command."""
+        """Convert one 7-d OpenVLA action into a 7-d base-frame twist + gripper command."""
         action = np.asarray(action, dtype=np.float64).reshape(-1)
         if action.shape[0] != 7:
             raise ValueError(f"OpenVLA action must be 7-d, got {action.shape[0]}.")
@@ -102,6 +109,16 @@ class VlaActionToTwist:
         if self.cfg.round_gripper:
             gripper = float(gripper >= 0.5)
         return np.concatenate([lin, ang, [gripper]])
+
+
+def base_twist_to_tcp(twist: np.ndarray, tcp_quat: np.ndarray) -> np.ndarray:
+    """Rotate a base-frame ``[v, w, grip]`` command into the tool frame used by ``TWIST_TCP``.
+
+    ``tcp_quat`` is the current TCP orientation in the base frame (x, y, z, w). The speed limits
+    applied by :class:`VlaActionToTwist` are norms, so they carry over unchanged.
+    """
+    lin, ang = base_to_tcp_twist(twist[:3], twist[3:6], np.asarray(tcp_quat, dtype=np.float64))
+    return np.concatenate([lin, ang, twist[6:]])
 
 
 def _clip_norm(v: np.ndarray, limit: float) -> np.ndarray:
@@ -213,7 +230,8 @@ class AsyncVlaWorker:
 class VlaTeleopAdapter(PolicyTeleopAdapterBase):
     """Viewer policy that switches between teleop and OpenVLA.
 
-    Each new OpenVLA action is executed as a constant TCP twist for ``action_dt`` seconds; after
+    Each new OpenVLA action is executed as a constant base-frame twist for ``action_dt`` seconds
+    (re-expressed in the tool frame every control step, as the TCP may rotate meanwhile); after
     that the arm holds still (zero twist, gripper kept) until the next action arrives. Control
     returns to teleop on a server error or when no action has arrived for ``max_action_age`` s.
     """
@@ -305,5 +323,5 @@ class VlaTeleopAdapter(PolicyTeleopAdapterBase):
             return self._hold_action()
 
         if now < self._apply_until:
-            return self._twist.copy(), ActionSpec.TWIST_TCP
+            return base_twist_to_tcp(self._twist, self.robot.env._robot_tool_pose_b[3:7]), ActionSpec.TWIST_TCP
         return self._hold_action()

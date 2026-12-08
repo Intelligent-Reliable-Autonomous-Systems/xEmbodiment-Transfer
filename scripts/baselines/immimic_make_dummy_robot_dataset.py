@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 from kinova_lfd.baselines.immimic import load_human_trajectories
-from kinova_lfd.baselines.immimic.synthetic import make_synthetic_robot_dataset
+from kinova_lfd.baselines.immimic.dataset import make_synthetic_robot_dataset
 from kinova_lfd.imitation.dataset import resolve_local_dataset
 
 

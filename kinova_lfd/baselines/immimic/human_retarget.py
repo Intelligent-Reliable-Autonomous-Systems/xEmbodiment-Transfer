@@ -140,6 +140,6 @@ def _moving_average(x: np.ndarray, window: int) -> np.ndarray:
 
 def _smooth_rotations(rot: np.ndarray, window: int) -> np.ndarray:
     """Average the first two columns, then re-orthonormalize (adequate for small windows)."""
-    from .action_space import matrix_to_rot6d, rot6d_to_matrix
+    from kinova_lfd.baselines.immimic.trajectories import matrix_to_rot6d, rot6d_to_matrix
 
     return rot6d_to_matrix(_moving_average(matrix_to_rot6d(rot), window))

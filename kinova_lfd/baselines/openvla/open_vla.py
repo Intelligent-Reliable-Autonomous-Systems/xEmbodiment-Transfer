@@ -1,6 +1,7 @@
 """OpenVLA vision-language-action model: model wrapper, FastAPI server, and client.
 
-Start the server once (it keeps the 7B weights on the GPU)::
+Start the server once, from the ``openvla`` conda env (see the README). It keeps the 7B weights on
+the GPU, quantized to 4-bit so they fit in 12 GB::
 
     openvla_server --port 8004
     # or: python -m kinova_lfd.baselines.openvla.open_vla --port 8004
@@ -24,7 +25,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from kinova_lfd.data_collection.human_demo.perception.server_utils import (
+from kinova_lfd.core.server_utils import (
     ServerClient,
     create_model_app,
     run_locked,
@@ -76,7 +77,7 @@ class OpenVlaServerCfg:
     model_id: str = DEFAULT_MODEL_ID
     """Hugging Face model id or local path."""
     dtype: str = "bfloat16"
-    """Torch dtype of the weights (``bfloat16``, ``float16`` or ``float32``)."""
+    """Compute dtype for the 4-bit weights (``bfloat16``, ``float16`` or ``float32``)."""
     attn_implementation: str | None = None
     """``flash_attention_2`` / ``sdpa`` / ``eager``; ``None`` picks flash attention if installed, else sdpa."""
 
@@ -85,19 +86,29 @@ class OpenVlaModel:
     """In-process OpenVLA policy."""
 
     def __init__(self, cfg: OpenVlaServerCfg) -> None:
-        """Load the processor and weights (downloads from Hugging Face on first use)."""
+        """Load the processor and 4-bit weights (downloads from Hugging Face on first use).
+
+        The weights are always quantized to 4-bit NF4 with bitsandbytes (~7 GB of VRAM instead of
+        ~15 GB in bf16) so the 7B model fits on a 12 GB GPU; ``dtype`` is the compute dtype.
+        """
         import torch
-        from transformers import AutoModelForVision2Seq, AutoProcessor
+        from transformers import AutoModelForVision2Seq, AutoProcessor, BitsAndBytesConfig
 
         self.cfg = cfg
         self.dtype = getattr(torch, cfg.dtype)
         attn = cfg.attn_implementation or _default_attn_implementation()
+        quantization = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_compute_dtype=self.dtype,
+        )
         self.processor = AutoProcessor.from_pretrained(cfg.model_id, trust_remote_code=True)
         self.model = AutoModelForVision2Seq.from_pretrained(
             cfg.model_id,
             trust_remote_code=True,
             device_map="auto",
             torch_dtype=self.dtype,
+            quantization_config=quantization,
             low_cpu_mem_usage=True,
             attn_implementation=attn,
         )
@@ -214,7 +225,13 @@ def main() -> None:
     parser.add_argument("--host", type=str, default="127.0.0.1")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--model-id", type=str, default=DEFAULT_MODEL_ID, help="HF model id or local path.")
-    parser.add_argument("--dtype", type=str, default="bfloat16", choices=("bfloat16", "float16", "float32"))
+    parser.add_argument(
+        "--dtype",
+        type=str,
+        default="bfloat16",
+        choices=("bfloat16", "float16", "float32"),
+        help="Compute dtype (the weights are always 4-bit).",
+    )
     parser.add_argument(
         "--attn-implementation",
         type=str,
@@ -224,7 +241,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    print(f"[OpenVLA] Loading {args.model_id} ({args.dtype}) ...")
+    print(f"[OpenVLA] Loading {args.model_id} (4-bit NF4, compute {args.dtype}) ...")
     model = OpenVlaModel(
         OpenVlaServerCfg(model_id=args.model_id, dtype=args.dtype, attn_implementation=args.attn_implementation)
     )

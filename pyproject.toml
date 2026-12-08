@@ -55,12 +55,19 @@ vr = [
     "scipy",
 ]
 
-# OpenVLA server (kinova_lfd/baselines/openvla/open_vla.py)
+# OpenVLA server (kinova_lfd/baselines/openvla/open_vla.py). Install in its own `openvla` conda env
+# (see README): openvla-7b's remote code needs transformers 4.40 / timm 0.9.x, which conflict with
+# the lerobot and perception extras. torch / torchvision are installed first from the cu128 index.
 vla = [
-    "transformers",
-    "tokenizers",
-    "timm",
-    "accelerate",
+    "torch==2.7.1",
+    "torchvision==0.22.1",
+    "transformers==4.40.1",
+    "tokenizers==0.19.1",
+    "timm==0.9.16",
+    "huggingface_hub>=0.23,<1.0",
+    "accelerate>=0.30,<1.0",
+    "bitsandbytes>=0.46",
+    "numpy<2",
     "fastapi",
     "uvicorn",
     "httpx",

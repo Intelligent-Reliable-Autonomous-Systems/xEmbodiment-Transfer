@@ -1,8 +1,11 @@
-"""Shared helpers for the local perception model servers (SAM3, FoundationPose, HaMeR).
+"""Shared helpers for the local model servers (SAM3, FoundationPose, HaMeR, OpenVLA).
 
-Each model runs as a long-lived FastAPI server that keeps its weights on the GPU. Clients and
-servers share the filesystem, so requests carry paths (episode folder, output file) instead of
-image data, and responses are small JSON summaries.
+Each model runs as a long-lived FastAPI server that keeps its weights on the GPU. The perception
+servers share the filesystem with their clients, so requests carry paths (episode folder, output
+file) instead of image data, and responses are small JSON summaries.
+
+This module only depends on ``httpx`` (plus ``fastapi``/``uvicorn`` when serving), so servers that
+run in their own conda env (e.g. OpenVLA) can import it without the rest of ``kinova_lfd``.
 
 Written by Will Solow, 2026.
 """

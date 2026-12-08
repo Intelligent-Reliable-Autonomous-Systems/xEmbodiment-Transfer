@@ -13,19 +13,32 @@ Then, from the repository root::
 Press G (keyboard) / X (Xbox) to hand control to OpenVLA, and again to take it back. The
 instruction is fixed for the whole run.
 
+Smoke test without moving the arm (reads live robot state + camera, queries OpenVLA, never sends a
+command; frames and actions are saved under ``--dry-run-dir``)::
+
+    python -m scripts.baselines.vla --instruction "pick up the pink cube" --dry-run --dry-run-steps 20
+
 Written by Will Solow, 2026.
 """
 
 import argparse
 import time
+from pathlib import Path
 
+import cv2
 import numpy as np
 from lerobot.robots import Robot
 
-from kinova_lfd.baselines.openvla.adapter import VlaActionToTwist, VlaActionToTwistCfg, VlaTeleopAdapter
+from kinova_lfd.baselines.openvla.adapter import (
+    VlaActionToTwist,
+    VlaActionToTwistCfg,
+    VlaTeleopAdapter,
+    base_twist_to_tcp,
+)
 from kinova_lfd.baselines.openvla.open_vla import DEFAULT_PORT, DEFAULT_UNNORM_KEY, OpenVlaCfg, OpenVlaClient
 from kinova_lfd.data_collection import make_robot, make_robot_config
 from kinova_lfd.envs.base.viewers import KortexViewer
+from kinova_lfd.envs.le_robot.base import EE_POSE_KEYS
 from kinova_lfd.teleop.factory import add_teleop_device_arg, make_teleop_device
 
 parser = argparse.ArgumentParser(description="Teleop + OpenVLA on the real Kortex Gen3.")
@@ -75,6 +88,17 @@ conv.add_argument(
     help="Round the gripper command to 0/1 at 0.5.",
 )
 
+dry = parser.add_argument_group("Dry run (no robot commands)")
+dry.add_argument(
+    "--dry-run",
+    action="store_true",
+    help="Query OpenVLA on live robot observations and print the actions without commanding the arm.",
+)
+dry.add_argument("--dry-run-steps", type=int, default=20, help="Number of OpenVLA queries in the dry run.")
+dry.add_argument(
+    "--dry-run-dir", type=Path, default=Path("_outputs/vla_dry_run"), help="Where dry-run frames and actions go."
+)
+
 add_teleop_device_arg(parser, default="xbox")
 args_cli = parser.parse_args()
 
@@ -87,6 +111,90 @@ def wait_for_camera(robot: Robot, camera: str, timeout: float = 10.0) -> None:
             return
         time.sleep(0.05)
     raise RuntimeError(f"No {camera} camera frame within {timeout:.1f}s; check the camera stream.")
+
+
+def _fmt(v: np.ndarray, precision: int = 4) -> str:
+    return np.array2string(np.asarray(v), precision=precision, suppress_small=True, floatmode="fixed")
+
+
+def dry_run(robot: Robot, client: OpenVlaClient, converter: VlaActionToTwist, steps: int, out_dir: Path) -> None:
+    """Query OpenVLA on live robot observations without ever commanding the arm.
+
+    Each step refreshes the Kortex feedback (read-only ``RefreshFeedback``; ``env.step`` and
+    ``robot.send_action`` are never called), reads the policy camera and TCP pose from
+    ``robot.get_observation()``, queries the server synchronously and converts the action to the
+    base-frame twist and the tool-frame ``TWIST_TCP`` command the real run would send. Frames, raw
+    actions, twists and poses are saved to ``out_dir``.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    camera = args_cli.camera
+    raws, twists, tcp_cmds, poses, latencies = [], [], [], [], []
+    print(f"[DRY-RUN] {steps} queries, NO commands are sent to the robot. Saving to {out_dir}/")
+    print(f"[DRY-RUN] raw = OpenVLA [dx dy dz droll dpitch dyaw grip(1=open)] ({args_cli.unnorm_key} units)")
+    print("[DRY-RUN] twist = base frame [vx vy vz (m/s) wx wy wz (rad/s) grip(1=closed)] after conversion + limits")
+    print("[DRY-RUN] tcp   = the same twist in the tool frame, i.e. the TWIST_TCP command that would be sent")
+    for i in range(steps):
+        robot.env._update_robot_info()  # read-only feedback refresh
+        obs = robot.get_observation()
+        frame = obs.get(camera)
+        if frame is None:
+            print(f"[DRY-RUN] step {i}: no {camera} frame, skipping")
+            time.sleep(0.1)
+            continue
+        if i == 0:
+            print(f"[DRY-RUN] {camera} frame {frame.shape} {frame.dtype}, mean pixel {frame.mean():.1f}")
+        pose = np.array([obs[k] for k in EE_POSE_KEYS])
+        start = time.perf_counter()
+        action = client.predict(frame, args_cli.instruction)
+        latency = time.perf_counter() - start
+        twist = converter(action)
+        tcp_cmd = base_twist_to_tcp(twist, pose[3:7])
+        cv2.imwrite(str(out_dir / f"frame_{i:03d}.jpg"), cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
+        raws.append(action)
+        twists.append(twist)
+        tcp_cmds.append(tcp_cmd)
+        poses.append(pose)
+        latencies.append(latency)
+        print(
+            f"[DRY-RUN] {i:3d} {latency * 1000:5.0f} ms  tcp_xyz={_fmt(pose[:3], 3)}\n"
+            f"           raw  ={_fmt(action)}\n"
+            f"           twist={_fmt(twist)}\n"
+            f"           tcp  ={_fmt(tcp_cmd)}"
+        )
+
+    if not raws:
+        print("[DRY-RUN] No actions received.")
+        return
+    raw, twist, lat = np.asarray(raws), np.asarray(twists), np.asarray(latencies)
+    np.savez(
+        out_dir / "actions.npz",
+        raw=raw,
+        twist=twist,
+        tcp_cmd=np.asarray(tcp_cmds),
+        tcp_pose=np.asarray(poses),
+        latency_s=lat,
+        instruction=args_cli.instruction,
+        unnorm_key=args_cli.unnorm_key,
+    )
+    lin_speed = np.linalg.norm(twist[:, :3], axis=1)
+    ang_speed = np.linalg.norm(twist[:, 3:6], axis=1)
+    print("\n[DRY-RUN] ---- summary ----")
+    print(f"[DRY-RUN] actions received: {len(raw)}/{steps}, all finite: {bool(np.isfinite(raw).all())}")
+    print(f"[DRY-RUN] latency ms: mean {lat.mean() * 1000:.0f}, max {lat.max() * 1000:.0f}")
+    print(f"[DRY-RUN] raw mean {_fmt(raw.mean(0))}")
+    print(f"[DRY-RUN] raw std  {_fmt(raw.std(0))}")
+    print(f"[DRY-RUN] raw min  {_fmt(raw.min(0))}")
+    print(f"[DRY-RUN] raw max  {_fmt(raw.max(0))}")
+    print(
+        f"[DRY-RUN] twist |v| m/s: mean {lin_speed.mean():.3f} max {lin_speed.max():.3f} "
+        f"(limit {converter.cfg.max_lin_speed:g}, {np.mean(lin_speed >= converter.cfg.max_lin_speed - 1e-9):.0%} at limit)"
+    )
+    print(
+        f"[DRY-RUN] twist |w| rad/s: mean {ang_speed.mean():.3f} max {ang_speed.max():.3f} "
+        f"(limit {converter.cfg.max_ang_speed:g}, {np.mean(ang_speed >= converter.cfg.max_ang_speed - 1e-9):.0%} at limit)"
+    )
+    print(f"[DRY-RUN] gripper cmd (1=closed): {_fmt(twist[:, 6], 2)}")
+    print(f"[DRY-RUN] Saved frames + actions.npz to {out_dir}/")
 
 
 def main() -> None:
@@ -131,6 +239,13 @@ def main() -> None:
         f"control_dt={robot.env.step_dt * 1000:g} ms action_dt={args_cli.action_dt * 1000:g} ms "
         f"axis_map={args_cli.axis_map}"
     )
+
+    if args_cli.dry_run:
+        try:
+            dry_run(robot, client, converter, args_cli.dry_run_steps, args_cli.dry_run_dir)
+        finally:
+            robot.disconnect()
+        return
 
     teleop = make_teleop_device(
         args_cli.teleop_device,

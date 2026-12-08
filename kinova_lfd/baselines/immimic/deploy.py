@@ -1,7 +1,7 @@
 """Run ImMimic checkpoints on the Gen3 (MuJoCo or Kortex) through the TCP-twist interface.
 
 An ImMimic policy predicts absolute EE poses in the robot base frame (``[x, y, z, r6d(6), gripper]``,
-see :mod:`.action_space`). The Gen3 backends are driven with ``ActionSpec.TWIST_TCP``: a twist in
+see :mod:`.trajectories`). The Gen3 backends are driven with ``ActionSpec.TWIST_TCP``: a twist in
 the **tool frame** (Kortex sends ``CARTESIAN_REFERENCE_FRAME_TOOL``; the MuJoCo differential IK
 rotates the twist by the tool orientation). :class:`PoseToTwist` closes the loop on the measured
 tool pose every control step:
@@ -24,7 +24,7 @@ import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
 
-from kinova_lfd.baselines.immimic.action_space import EE_POSE_KEYS, POSE_DIM, make_pose, rot6d_to_matrix
+from kinova_lfd.baselines.immimic.trajectories import EE_POSE_KEYS, POSE_DIM, make_pose, rot6d_to_matrix
 
 IMMIMIC_CONFIG = "immimic_config.json"
 _IMAGE_PREFIX = "observation.images."

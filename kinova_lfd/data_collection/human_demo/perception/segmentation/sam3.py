@@ -22,7 +22,7 @@ import numpy as np
 
 from kinova_lfd.data_collection.human_demo.perception.episode_io import RawEpisode
 from kinova_lfd.data_collection.human_demo.perception.segmentation.base import Segmenter, SegmenterCfg
-from kinova_lfd.data_collection.human_demo.perception.server_utils import (
+from kinova_lfd.core.server_utils import (
     ServerClient,
     create_model_app,
     run_locked,
