@@ -55,6 +55,18 @@ vr = [
     "scipy",
 ]
 
+# OpenVLA server (kinova_lfd/baselines/openvla/open_vla.py)
+vla = [
+    "transformers",
+    "tokenizers",
+    "timm",
+    "accelerate",
+    "fastapi",
+    "uvicorn",
+    "httpx",
+    "Pillow",
+]
+
 dev = [
     "ruff",
     "mypy",
@@ -109,6 +121,7 @@ perception = [
 sam3_server = "kinova_lfd.data_collection.human_demo.perception.segmentation.sam3:main"
 foundationpose_server = "kinova_lfd.data_collection.human_demo.perception.pose.foundationpose:main"
 hamer_server = "kinova_lfd.data_collection.human_demo.perception.hand.hamer:main"
+openvla_server = "kinova_lfd.baselines.openvla.open_vla:main"
 
 
 #[project.entry-points."gymnasium.envs"]
