@@ -31,11 +31,11 @@ import yaml
 from mjlab.rl import MjlabOnPolicyRunner
 from mjlab.utils.os import get_checkpoint_path
 
+from kinova_lfd.baselines.real2sim import MjReal2SimEnv, MjReal2SimEnvCfg
+from kinova_lfd.baselines.real2sim.cli import Real2SimRunConfig, parse_real2sim_cli
+from kinova_lfd.baselines.real2sim.demo import HumanDemo
 from kinova_lfd.core.specs import ActionSpec
 from kinova_lfd.envs.base.viewers.mujoco_viewer import MjViewer
-from kinova_lfd.envs.real2sim import MjReal2SimEnv, MjReal2SimEnvCfg
-from kinova_lfd.envs.real2sim.cli import Real2SimRunConfig, parse_real2sim_cli
-from kinova_lfd.envs.real2sim.demo import HumanDemo
 from kinova_lfd.rl.vecenv import RslRlVecEnvWrapper
 
 torch.backends.cuda.matmul.allow_tf32 = True

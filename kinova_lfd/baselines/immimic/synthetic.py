@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from .trajectories import Trajectory
+from kinova_lfd.baselines.immimic.trajectories import Trajectory
 
 JOINT_HOME = np.array([0.0, 0.26, 3.14, -2.27, 0.0, 0.96, 1.57])
 

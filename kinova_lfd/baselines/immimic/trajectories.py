@@ -15,8 +15,13 @@ from pathlib import Path
 
 import numpy as np
 
-from .action_space import EE_POSE_KEYS, GRIPPER_KEY, quat_xyzw_to_matrix, state_action_from_poses
-from .human_retarget import RetargetConfig, retarget_episode
+from kinova_lfd.baselines.immimic.action_space import (
+    EE_POSE_KEYS,
+    GRIPPER_KEY,
+    quat_xyzw_to_matrix,
+    state_action_from_poses,
+)
+from kinova_lfd.baselines.immimic.human_retarget import RetargetConfig, retarget_episode
 
 
 @dataclass

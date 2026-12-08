@@ -18,13 +18,13 @@ from pathlib import Path
 import torch
 from torch.utils.data import DataLoader
 
-from ..dataset import normalize_image_keys, resolve_local_dataset
-from .action_space import POSE_DIM, POSE_NAMES
-from .cotrain import MixupSchedule, compute_stats, cotrain_loss, make_policy_config
-from .dataset import HumanPairedDataset, TrajectoryWindowDataset, WindowConfig
-from .dtw import DTWResult, action_features, build_mapping, mapping_speed_ratio
-from .human_retarget import RetargetConfig
-from .trajectories import Trajectory, load_human_trajectories, load_robot_trajectories
+from kinova_lfd.baselines.immimic.action_space import POSE_DIM, POSE_NAMES
+from kinova_lfd.baselines.immimic.cotrain import MixupSchedule, compute_stats, cotrain_loss, make_policy_config
+from kinova_lfd.baselines.immimic.dataset import HumanPairedDataset, TrajectoryWindowDataset, WindowConfig
+from kinova_lfd.baselines.immimic.dtw import DTWResult, action_features, build_mapping, mapping_speed_ratio
+from kinova_lfd.baselines.immimic.human_retarget import RetargetConfig
+from kinova_lfd.baselines.immimic.trajectories import Trajectory, load_human_trajectories, load_robot_trajectories
+from kinova_lfd.imitation.dataset import normalize_image_keys, resolve_local_dataset
 
 
 @dataclass

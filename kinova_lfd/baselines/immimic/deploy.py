@@ -24,7 +24,7 @@ import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
 
-from .action_space import EE_POSE_KEYS, POSE_DIM, make_pose, rot6d_to_matrix
+from kinova_lfd.baselines.immimic.action_space import EE_POSE_KEYS, POSE_DIM, make_pose, rot6d_to_matrix
 
 IMMIMIC_CONFIG = "immimic_config.json"
 _IMAGE_PREFIX = "observation.images."

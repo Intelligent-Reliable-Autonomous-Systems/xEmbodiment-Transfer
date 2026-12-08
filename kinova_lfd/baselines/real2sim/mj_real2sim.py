@@ -30,6 +30,24 @@ from mjlab.sim.sim import Simulation, SimulationCfg
 from mjlab.utils.logging import print_info
 from prettytable import PrettyTable
 
+from kinova_lfd.baselines.real2sim.demo import HumanDemo, T_to_pose
+from kinova_lfd.baselines.real2sim.ik import Gen3Ik, build_reset_bank
+from kinova_lfd.baselines.real2sim.randomization import (
+    CurriculumCfg,
+    DomainRandCfg,
+    ObjectPusher,
+    PhysicsRandomizer,
+    PushCfg,
+    Real2SimCurriculum,
+)
+from kinova_lfd.baselines.real2sim.scene import (
+    camera_cfg_from_extrinsics,
+    ghost_spec,
+    object_spec,
+    obstacles_spec,
+    scene_mesh_spec,
+    table_spec,
+)
 from kinova_lfd.core.mj_tensor_math import (
     combine_frame_transforms,
     convert_quat,
@@ -42,25 +60,6 @@ from kinova_lfd.core.mj_tensor_math import (
 from kinova_lfd.core.specs import ActionSpec
 from kinova_lfd.envs.base.mujoco.assets.kinova_gen3.gen3_constants import get_gen3_robot_cfg
 from kinova_lfd.envs.tasks.mj_gen3 import MjGen3Env, MjGen3EnvCfg, validate_scene_entities
-
-from .demo import HumanDemo, T_to_pose
-from .ik import Gen3Ik, build_reset_bank
-from .randomization import (
-    CurriculumCfg,
-    DomainRandCfg,
-    ObjectPusher,
-    PhysicsRandomizer,
-    PushCfg,
-    Real2SimCurriculum,
-)
-from .scene import (
-    camera_cfg_from_extrinsics,
-    ghost_spec,
-    object_spec,
-    obstacles_spec,
-    scene_mesh_spec,
-    table_spec,
-)
 
 RESERVED_ENTITY_NAMES = ("robot", "goal", "table", "scene_obstacles", "scene_scan")
 GRIPPER_OPEN_POS = 0.8

@@ -13,7 +13,7 @@ from lerobot.processor import PolicyProcessorPipeline
 from lerobot.robots import Robot
 
 from kinova_lfd.agents.lfd.lfd_adapter import PolicyIO, TwistPolicyIO
-from kinova_lfd.imitation.immimic.deploy import (
+from kinova_lfd.baselines.immimic.deploy import (
     ImMimicPoseIO,
     PoseToTwist,
     PoseToTwistConfig,

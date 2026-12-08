@@ -22,7 +22,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from .trajectories import Trajectory
+from kinova_lfd.baselines.immimic.trajectories import Trajectory
 
 
 @dataclass
@@ -60,7 +60,7 @@ class TrajectoryWindowDataset(Dataset):
         if self._lerobot is None:
             from lerobot.datasets import LeRobotDataset, LeRobotDatasetMetadata
 
-            from ..diffusion_config import filter_cameras_during_train
+            from ...imitation.diffusion_config import filter_cameras_during_train
 
             meta = LeRobotDatasetMetadata(repo_id=self.repo_id, root=self.root)
             self._available = {k for k in self.cfg.image_keys if k in meta.camera_keys}

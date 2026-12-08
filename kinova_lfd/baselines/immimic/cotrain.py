@@ -23,8 +23,8 @@ from lerobot.configs import FeatureType, PolicyFeature
 from lerobot.policies.diffusion import DiffusionConfig, DiffusionPolicy
 from lerobot.utils.constants import ACTION, IMAGENET_STATS, OBS_IMAGES, OBS_STATE
 
-from .. import diffusion_config as _state_only_patch  # noqa: F401  (allows camera-less configs)
-from .trajectories import Trajectory
+from kinova_lfd.baselines.immimic.trajectories import Trajectory
+from kinova_lfd.imitation import diffusion_config as _state_only_patch  # noqa: F401  (allows camera-less configs)
 
 
 def make_policy_config(

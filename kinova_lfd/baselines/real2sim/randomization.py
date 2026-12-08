@@ -20,7 +20,7 @@ import torch
 if TYPE_CHECKING:
     from mjlab.entity import Entity
 
-    from .mj_real2sim import MjReal2SimEnv
+    from kinova_lfd.baselines.real2sim.mj_real2sim import MjReal2SimEnv
 
 
 # ==================================================================================================

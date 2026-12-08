@@ -8,7 +8,7 @@ through ``LeRobotDataset`` so videos stay in their recorded format.
 import numpy as np
 import torch
 
-from .trajectories import Trajectory
+from kinova_lfd.baselines.immimic.trajectories import Trajectory
 
 
 @torch.no_grad()

@@ -13,9 +13,8 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
+from kinova_lfd.baselines.real2sim.demo import T_to_pose, mat_to_quat, rot_z
 from kinova_lfd.envs.base.mujoco.assets.kinova_gen3.gen3_constants import get_gen3_robot_cfg, get_gen3_spec
-
-from .demo import T_to_pose, mat_to_quat, rot_z
 
 ARM_JOINT_NAMES = tuple(f"joint_{i}" for i in range(1, 8))
 

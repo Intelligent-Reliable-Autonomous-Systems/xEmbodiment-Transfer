@@ -14,10 +14,9 @@ from typing import Any, TypeVar
 import mjlab
 import tyro
 
+from kinova_lfd.baselines.real2sim.mj_real2sim import MjReal2SimEnvCfg
 from kinova_lfd.rl.cli import RunConfig
 from kinova_lfd.rl.config import load_agent_cfg
-
-from .mj_real2sim import MjReal2SimEnvCfg
 
 DEFAULT_EXPERIMENT_NAME = "mj_real2sim"
 

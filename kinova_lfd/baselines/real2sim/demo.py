@@ -28,7 +28,7 @@ import mujoco
 import numpy as np
 import yaml
 
-from .scan import load_scene_scan
+from kinova_lfd.baselines.real2sim.scan import load_scene_scan
 
 # OpenPose hand keypoint indices (HaMeR ``keypoints_3d``).
 WRIST_KP, THUMB_TIP_KP, INDEX_TIP_KP = 0, 4, 8

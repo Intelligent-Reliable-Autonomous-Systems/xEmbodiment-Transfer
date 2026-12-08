@@ -29,7 +29,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from kinova_lfd.imitation.immimic import ImMimicTrainConfig, MixupSchedule, RetargetConfig, train
+from kinova_lfd.baselines.immimic import ImMimicTrainConfig, MixupSchedule, RetargetConfig, train
 
 
 def _stride(value: str) -> float | str:

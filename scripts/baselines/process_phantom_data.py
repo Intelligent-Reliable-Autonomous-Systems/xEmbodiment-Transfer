@@ -29,8 +29,8 @@ import logging
 import sys
 from pathlib import Path
 
+from kinova_lfd.baselines.phantom import PhantomConfig, process_dataset
 from kinova_lfd.imitation.dataset import resolve_local_dataset
-from kinova_lfd.imitation.phantom import PhantomConfig, process_dataset
 
 OUTPUT_ROOT = Path("_phantom_data")
 

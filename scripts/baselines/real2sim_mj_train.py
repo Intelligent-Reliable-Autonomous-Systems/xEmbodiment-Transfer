@@ -20,11 +20,11 @@ from datetime import datetime
 from pathlib import Path
 
 import torch
+from kinova_lfd.envs.real2sim import MjReal2SimEnv
+from kinova_lfd.envs.real2sim.cli import Real2SimRunConfig, parse_real2sim_cli
 from mjlab.rl import MjlabOnPolicyRunner
 from mjlab.utils.os import dump_yaml, get_checkpoint_path
 
-from kinova_lfd.envs.real2sim import MjReal2SimEnv
-from kinova_lfd.envs.real2sim.cli import Real2SimRunConfig, parse_real2sim_cli
 from kinova_lfd.rl.vecenv import RslRlVecEnvWrapper
 
 torch.backends.cuda.matmul.allow_tf32 = True

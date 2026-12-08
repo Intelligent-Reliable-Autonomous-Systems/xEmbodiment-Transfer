@@ -12,7 +12,7 @@ import mujoco
 import numpy as np
 from mjlab.sensor import CameraSensorCfg
 
-from .demo import MESH_SUFFIXES_NATIVE, SceneObject, mat_to_quat
+from kinova_lfd.baselines.real2sim.demo import MESH_SUFFIXES_NATIVE, SceneObject, mat_to_quat
 
 
 def _add_object_geom(spec: mujoco.MjSpec, body: mujoco.MjsBody, obj: SceneObject, prefix: str) -> mujoco.MjsGeom:
