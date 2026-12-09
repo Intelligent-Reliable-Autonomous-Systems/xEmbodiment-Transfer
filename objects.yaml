@@ -17,5 +17,14 @@ objects:
   - name: orange_cube
     prompt: orange cube
     box_size_m: [0.041, 0.041, 0.041]
+  - name: red_cube
+    prompt: red cube
+    box_size_m: [0.041, 0.041, 0.041]
+  - name: yellow_cube
+    prompt: yellow cube
+    box_size_m: [0.041, 0.041, 0.041]
+  - name: green_cube
+    prompt: green cube
+    box_size_m: [0.041, 0.041, 0.041]
 
 
