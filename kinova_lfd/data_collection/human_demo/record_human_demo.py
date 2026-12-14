@@ -1,4 +1,4 @@
-"""Record human demonstration videos from a RealSense camera.
+"""Record human demonstration videos from a RealSense camera or the Lenovo laptop webcam.
 
 Each saved episode produces two outputs:
 
@@ -12,7 +12,9 @@ Each saved episode produces two outputs:
        <root>/raw/episode_000000/depth/00000.png   # uint16 depth in millimeters, aligned to color
        <root>/raw/episode_000000/cam_K.txt         # 3x3 intrinsics
 
-   Raw episode folders use the same index as the LeRobot ``episode_index``.
+   Raw episode folders use the same index as the LeRobot ``episode_index``. Cameras without depth
+   (the Lenovo webcam) write no ``depth/`` folder; the depth-based perception tools cannot use
+   those episodes.
 
 Written by Will Solow, 2026.
 """
@@ -34,7 +36,7 @@ from lerobot.utils.utils import init_logging
 
 from kinova_lfd.data_collection.configs import Gen3DatasetConfig
 from kinova_lfd.data_collection.controls import init_recording_listener
-from kinova_lfd.envs.base.cameras.camera import CameraEnv, RealsenseCameraCfg
+from kinova_lfd.envs.base.cameras.camera import CameraCfg, CameraEnv, RealsenseCameraCfg
 
 CAMERA_KEY = "tabletop"
 """Camera name in the dataset: frames are stored as ``observation.images.tabletop``."""
@@ -45,7 +47,8 @@ INTRINSICS_KEY = "observation.intrinsic_k"
 class HumanDemoRecordConfig:
     """Top-level settings for human demonstration recording."""
 
-    camera: RealsenseCameraCfg = field(default_factory=RealsenseCameraCfg)
+    camera: CameraCfg = field(default_factory=RealsenseCameraCfg)
+    """Camera to record from (``RealsenseCameraCfg`` or ``LenovoCameraCfg``)."""
     dataset: Gen3DatasetConfig = field(default_factory=lambda: Gen3DatasetConfig(fps=30))
     save_raw: bool = True
     """Also write the raw ``rgb/`` + ``depth/`` PNG folder for each saved episode."""
@@ -54,16 +57,18 @@ class HumanDemoRecordConfig:
 
 
 class RawEpisodeWriter:
-    """Write one episode's RGB / depth PNGs on a background thread.
+    """Write one episode's RGB (and, with ``depth_scale``, depth) PNGs on a background thread.
 
     Frames go to ``<raw_root>/.episode_in_progress`` and the folder is renamed to
     ``episode_XXXXXX`` on :meth:`save`, or deleted on :meth:`discard`, so a discarded or
     interrupted episode never leaves a half-written folder that looks complete.
     """
 
-    def __init__(self, raw_root: Path, depth_scale: float) -> None:
+    def __init__(self, raw_root: Path, depth_scale: float | None) -> None:
+        """``depth_scale`` is meters per raw depth unit, or ``None`` for an RGB-only camera."""
         self.raw_root = Path(raw_root)
-        self._mm_per_unit = depth_scale * 1000.0
+        self._has_depth = depth_scale is not None
+        self._mm_per_unit = depth_scale * 1000.0 if depth_scale is not None else 1.0
         self._tmp_dir = self.raw_root / ".episode_in_progress"
         self._queue: queue.Queue[tuple[int, np.ndarray, np.ndarray | None] | None] = queue.Queue()
         self._thread: threading.Thread | None = None
@@ -76,7 +81,8 @@ class RawEpisodeWriter:
         if self._tmp_dir.exists():
             shutil.rmtree(self._tmp_dir)
         (self._tmp_dir / "rgb").mkdir(parents=True)
-        (self._tmp_dir / "depth").mkdir(parents=True)
+        if self._has_depth:
+            (self._tmp_dir / "depth").mkdir(parents=True)
         self._num_frames = 0
         self._intrinsic_k = None
         self._error = None
@@ -133,7 +139,7 @@ class RawEpisodeWriter:
             try:
                 name = f"{idx:05d}.png"
                 cv2.imwrite(str(self._tmp_dir / "rgb" / name), cv2.cvtColor(rgb_hwc, cv2.COLOR_RGB2BGR))
-                if depth is not None:
+                if self._has_depth and depth is not None:
                     if self._mm_per_unit != 1.0:
                         depth = np.clip(np.rint(depth * self._mm_per_unit), 0, 65535)
                     cv2.imwrite(str(self._tmp_dir / "depth" / name), depth.astype(np.uint16, copy=False))
@@ -149,7 +155,7 @@ def human_demo_features(height: int, width: int, use_videos: bool) -> dict[str, 
 
 
 def record_human_demo(cfg: HumanDemoRecordConfig) -> LeRobotDataset:
-    """Record human demonstration episodes from the RealSense camera.
+    """Record human demonstration episodes from the camera in ``cfg.camera``.
 
     Keyboard controls (global, through pynput): ``]`` / Enter end & save the episode,
     ``[`` or R discard and re-record it, Esc stop the session. After each saved episode
@@ -189,7 +195,7 @@ def record_human_demo(cfg: HumanDemoRecordConfig) -> LeRobotDataset:
                 dataset_cfg.repo_id,
                 fps,
                 root=root,
-                robot_type="human_demo_realsense",
+                robot_type=f"human_demo_{cfg.camera.name}",
                 features=human_demo_features(height, width, dataset_cfg.video),
                 use_videos=dataset_cfg.video,
                 image_writer_processes=dataset_cfg.num_image_writer_processes,
@@ -199,7 +205,8 @@ def record_human_demo(cfg: HumanDemoRecordConfig) -> LeRobotDataset:
             )
 
         if cfg.save_raw:
-            raw_writer = RawEpisodeWriter(root / "raw", depth_scale=env.camera.depth_scale)
+            depth_scale = env.camera.depth_scale if env.camera.has_depth else None
+            raw_writer = RawEpisodeWriter(root / "raw", depth_scale=depth_scale)
 
         if cfg.view:
             from kinova_lfd.envs.base.viewers.camera_viewer import CameraViewer

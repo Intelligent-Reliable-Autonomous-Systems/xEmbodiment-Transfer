@@ -24,6 +24,9 @@ class WristCamera:
     once at construction through the Kortex ``VisionConfig`` service.
     """
 
+    has_depth = False
+    """The wrist camera stream is RGB only."""
+
     def __init__(
         self,
         robot_ip: str = "192.168.1.10",

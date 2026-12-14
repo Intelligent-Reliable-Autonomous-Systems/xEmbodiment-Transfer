@@ -14,6 +14,9 @@ class RealsenseCamera:
     ``_get_latest_rgbd_raw`` never blocks on the camera.
     """
 
+    has_depth = True
+    """Frames carry an aligned depth image."""
+
     def __init__(
         self,
         width: int = 640,
