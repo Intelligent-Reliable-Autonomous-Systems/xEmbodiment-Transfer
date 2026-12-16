@@ -66,7 +66,7 @@ def add_quest_args(parser: argparse.ArgumentParser) -> None:
         "--quest-source",
         dest="quest_source",
         type=str.lower,
-        default=None,
+        default="unity",
         choices=("html", "unity"),
         help="VR only: 'unity' = Meta_for_teleoperation APK, 'html' = quest_server.py + Quest browser "
         "(default: the device's own default).",
@@ -76,7 +76,7 @@ def add_quest_args(parser: argparse.ArgumentParser) -> None:
         "--headset-ip",
         dest="headset_ip",
         type=str,
-        default=None,
+        default="192.168.2.118",
         help="VR only, unity source: Quest IP (127.0.0.1 with `adb forward tcp:5555 tcp:5555`).",
     )
     parser.add_argument(
@@ -84,7 +84,7 @@ def add_quest_args(parser: argparse.ArgumentParser) -> None:
         "--quest-port",
         dest="quest_port",
         type=int,
-        default=None,
+        default=5555,
         help="VR only: pose stream port (default 5555).",
     )
 

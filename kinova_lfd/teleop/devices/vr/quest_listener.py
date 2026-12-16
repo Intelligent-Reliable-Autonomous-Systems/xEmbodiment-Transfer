@@ -136,7 +136,11 @@ class QuestListener:
         return self._connected
 
     def _loop(self) -> None:
+        waiting_announced = False
         while self._running:
+            if not waiting_announced:
+                print(f"[QuestListener] Waiting for connection to {self.host}:{self.port}")
+                waiting_announced = True
             try:
                 sock = socket.create_connection((self.host, self.port), timeout=2.0)
             except OSError:
@@ -145,6 +149,7 @@ class QuestListener:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             sock.settimeout(0.5)  # wake up periodically to notice close()
             self._sock, self._connected = sock, True
+            waiting_announced = False
             print(f"[QuestListener] Connected to {self.host}:{self.port}")
             try:
                 self._read(sock)
