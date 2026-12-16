@@ -17,7 +17,7 @@ To adjust the model params:
 python scripts/classifier/train.py --data lstm_data.npz --hidden 16 --epochs 100 --seeds 5
 
 
-FIRST LSTM + signmoid try:
+FIRST LSTM + linear classifier try:
 Loaded 10 episodes, up to 72 frames, 166 features; 6 yes / 4 no
 
 Leave-one-out:
@@ -209,3 +209,6 @@ Saved feasibility_lstm.pt
 Result: model is mostly choosing to stay on the coin flip .40-.60 instead of being sure in majority of the answers, probably because of the left and right hands doing same tasks but in features they are different, and also because of the cube colors probably.
 
 Workaround: work on feature representation
+
+
+
